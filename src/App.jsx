@@ -268,13 +268,6 @@ export default function App() {
         <button className={!NAV_BAJA.includes(current.id) ? "active" : ""} onClick={() => setMenuOpen(true)}><span className="ic">☰</span>Más</button>
       </nav>
 
-      {/* listas de autocompletado compartidas */}
-      <datalist id="clientesDatalist">
-        {state.clientes.map((c) => <option key={c.id} value={c.nombre} />)}
-      </datalist>
-      <datalist id="productosDatalist">
-        {state.productos.map((p) => <option key={p.codigo} value={p.nombre} />)}
-      </datalist>
     </div>
   );
 }

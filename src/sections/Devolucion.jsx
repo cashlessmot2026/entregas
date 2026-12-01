@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useStore, useToast } from "../store.jsx";
 import { CAUSALES } from "../lib/constants.js";
 import { money, num } from "../lib/utils.js";
+import Autocomplete, { opcionesProductos, opcionesClientes } from "../components/Autocomplete.jsx";
 
 const VACIO = { fecha: "", placa: "", cliente: "", factura: "", asesor: "", causal: "", codigoProducto: "", descripcion: "", cantidad: "", valor: "" };
 
@@ -11,6 +12,16 @@ export default function Devolucion() {
   const { route, devoluciones, vendedores } = state;
   const [form, setForm] = useState(VACIO);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const setVal = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
+  const opcClientes = useMemo(() => opcionesClientes(state.clientes), [state.clientes]);
+  const opcProductos = useMemo(() => opcionesProductos(state.productos), [state.productos]);
+  // al elegir un producto de la lista se llenan solos el código y, si ya hay cantidad, el valor
+  const elegirProducto = (o) => setForm((f) => ({
+    ...f,
+    descripcion: o.producto.nombre,
+    codigoProducto: o.producto.codigo || f.codigoProducto,
+    valor: num(f.cantidad) && o.producto.valorUnitario ? String(o.producto.valorUnitario * num(f.cantidad)) : f.valor
+  }));
 
   const agregar = () => {
     if (!form.cliente.trim() || !form.factura.trim() || !form.descripcion.trim() || !num(form.cantidad)) {
@@ -55,7 +66,7 @@ export default function Devolucion() {
         <div className="grid grid-4">
           <div className="field-row"><label>Fecha</label><input className="inp" type="date" value={form.fecha || route.fecha} onChange={set("fecha")} /></div>
           <div className="field-row"><label>Placa</label><input className="inp" value={form.placa || route.placa} onChange={set("placa")} /></div>
-          <div className="field-row"><label>Cliente</label><input className="inp" list="clientesDatalist" value={form.cliente} onChange={set("cliente")} /></div>
+          <div className="field-row"><label>Cliente</label><Autocomplete value={form.cliente} onChange={setVal("cliente")} options={opcClientes} max={30} /></div>
           <div className="field-row"><label>Factura</label><input className="inp" value={form.factura} onChange={set("factura")} /></div>
           <div className="field-row"><label>Asesor comercial</label>
             <select className="inp" value={form.asesor} onChange={set("asesor")}>
@@ -70,7 +81,7 @@ export default function Devolucion() {
             </select>
           </div>
           <div className="field-row"><label>Código producto</label><input className="inp" value={form.codigoProducto} onChange={set("codigoProducto")} /></div>
-          <div className="field-row"><label>Descripción</label><input className="inp" list="productosDatalist" value={form.descripcion} onChange={set("descripcion")} /></div>
+          <div className="field-row"><label>Descripción</label><Autocomplete value={form.descripcion} onChange={setVal("descripcion")} onPick={elegirProducto} options={opcProductos} /></div>
           <div className="field-row"><label>Cantidad</label><input className="inp" type="number" value={form.cantidad} onChange={set("cantidad")} /></div>
           <div className="field-row"><label>Valor ($)</label><input className="inp" type="number" value={form.valor} onChange={set("valor")} /></div>
         </div>

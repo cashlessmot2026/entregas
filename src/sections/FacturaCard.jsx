@@ -1,10 +1,11 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useStore, useToast } from "../store.jsx";
 import { money, num, normText, mapEmbedUrl, mapLinkUrl, compressImage, getPosition, navUrl, fotosPago, empaquetarFotos } from "../lib/utils.js";
 import { facturaValor, facturaTotalDescuentos, facturaDevParcialValor, facturaSaldoAPagar } from "../lib/calc.js";
 import { CAUSALES, CONCEPTOS_DESCUENTO, ESTADOS_ENTREGA, FORMAS_PAGO, FORMA_MIXTA } from "../lib/constants.js";
 import { exportFactura } from "../lib/exporters.js";
 import CommitInput from "../components/CommitInput.jsx";
+import Autocomplete, { opcionesProductos, opcionesClientes, buscarProducto } from "../components/Autocomplete.jsx";
 import SignatureModal from "../components/SignatureModal.jsx";
 import ScannerModal from "../components/ScannerModal.jsx";
 import { useClientesGps, gpsDeCliente } from "../lib/gpsClientes.js";
@@ -157,7 +158,7 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
         <div className="fac-col">
           <div className="field-row">
             <label>Nombre del cliente *</label>
-            <CommitInput list="clientesDatalist" value={f.cliente} onCommit={(v) => upd({ cliente: v.trim() })} placeholder="Escribe o elige un cliente registrado" />
+            <ClienteInput value={f.cliente} onCommit={(v) => upd({ cliente: v })} />
           </div>
           {otrasDelCliente.length > 0 && (
             <div className="cli-facturas">
@@ -417,25 +418,45 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
   );
 }
 
+/* Nombre del cliente con sugerencias de los clientes registrados; guarda al elegir o al salir */
+function ClienteInput({ value, onCommit }) {
+  const { state } = useStore();
+  const [v, setV] = useState(value ?? "");
+  useEffect(() => { setV(value ?? ""); }, [value]);
+  const opciones = useMemo(() => opcionesClientes(state.clientes), [state.clientes]);
+  const commit = (t) => { const x = String(t ?? "").trim(); if (x !== String(value ?? "").trim()) onCommit(x); };
+  return <Autocomplete value={v} onChange={setV} onCommit={commit} options={opciones} max={30} placeholder="Escribe o elige un cliente registrado" />;
+}
+
 /* Devolución parcial: producto (opcional, de la base de productos), cantidad y valor devuelto (manual) */
 function DevParcialPanel({ f }) {
   const { state, actions } = useStore();
   const toast = useToast();
   const [prod, setProd] = useState("");
+  const [sel, setSel] = useState(null); // producto elegido de la lista (queda fijo hasta tocar "Cambiar")
   const [cant, setCant] = useState("");
   const [valor, setValor] = useState("");
   const [scanOpen, setScanOpen] = useState(false);
+  const opciones = useMemo(() => opcionesProductos(state.productos), [state.productos]);
   const devs = state.devoluciones.filter((d) => d.facturaId === f.id && d.tipo === "parcial");
   const total = devs.reduce((s, d) => s + num(d.valor), 0);
 
-  const term = prod.trim().toLowerCase();
-  const match = term ? state.productos.find((p) => p.nombre.toLowerCase() === term || p.codigoBarras === prod.trim() || p.codigo.toLowerCase() === term) : null;
+  const term = prod.trim();
+  const match = sel || buscarProducto(state.productos, prod);
 
+  const elegir = (p) => {
+    setSel(p);
+    setProd("");
+    if (p && num(cant)) setValor(String(p.valorUnitario * num(cant)));
+  };
   const onProd = (v) => {
     setProd(v);
-    const t = v.trim().toLowerCase();
-    const p = state.productos.find((x) => x.nombre.toLowerCase() === t || x.codigoBarras === v.trim());
+    const p = buscarProducto(state.productos, v);
     if (p && cant) setValor(String(p.valorUnitario * num(cant)));
+  };
+  const onCode = (code) => {
+    const p = buscarProducto(state.productos, code);
+    if (p) elegir(p); else onProd(code);
   };
   const onCant = (v) => {
     setCant(v);
@@ -443,11 +464,12 @@ function DevParcialPanel({ f }) {
   };
 
   const registrar = () => {
-    if (!prod.trim() || !num(cant)) { toast("Indica producto y cantidad a devolver", "error"); return; }
+    if (!(match || term) || !num(cant)) { toast("Indica producto y cantidad a devolver", "error"); return; }
     if (!num(valor)) { toast("Digita el valor de la devolución", "error"); return; }
     if (!f.causal) { toast("Selecciona la causal de la devolución antes de continuar", "error"); return; }
     if (!f.vendedor) { toast("Selecciona el vendedor antes de continuar", "error"); return; }
     if (total + num(valor) > facturaValor(f)) { toast("El valor devuelto supera el valor de la factura", "error"); return; }
+    const nombre = match ? match.nombre : term;
     actions.addDevolucion({
       tipo: "parcial",
       facturaId: f.id,
@@ -458,26 +480,33 @@ function DevParcialPanel({ f }) {
       asesor: f.vendedor,
       causal: f.causal,
       codigoProducto: match ? match.codigo : "",
-      descripcion: match ? match.nombre : prod.trim(),
+      descripcion: nombre,
       cantidad: num(cant),
       valor: num(valor),
       firma: f.firma || null
     });
-    setProd(""); setCant(""); setValor("");
-    toast("Devolución registrada: " + num(cant) + " x " + (match ? match.nombre : prod.trim()), "success");
+    setProd(""); setSel(null); setCant(""); setValor("");
+    toast("Devolución registrada: " + num(cant) + " x " + nombre, "success");
   };
 
   return (
     <div className="dev-panel">
       <div className="dev-panel-title">Registrar devolución parcial</div>
       <div className="dev-panel-row">
-        <input list="productosDatalist" className="inp" value={prod} onChange={(e) => onProd(e.target.value)} placeholder="Producto devuelto (buscar o escanear)..." />
+        {sel ? (
+          <div className="ac-sel">
+            <span>✔ <b>{sel.nombre}</b> — {money(sel.valorUnitario)} c/u</span>
+            <button type="button" className="btn btn-xs btn-outline" onClick={() => setSel(null)}>✕ Cambiar</button>
+          </div>
+        ) : (
+          <Autocomplete value={prod} onChange={onProd} onPick={(o) => elegir(o.producto)} options={opciones} placeholder="Producto devuelto (buscar o escanear)..." />
+        )}
         <button className="btn btn-sm btn-outline" onClick={() => setScanOpen(true)}>📷 Escanear</button>
         <input className="inp sm" type="number" min="1" inputMode="numeric" value={cant} onChange={(e) => onCant(e.target.value)} placeholder="Cantidad" style={{ maxWidth: 110 }} />
         <input className="inp sm" type="number" min="0" inputMode="numeric" value={valor} onChange={(e) => setValor(e.target.value)} placeholder="Valor devuelto $" style={{ maxWidth: 150 }} />
         <button className="btn btn-sm btn-primary" onClick={registrar}>Registrar devolución</button>
       </div>
-      {term && (
+      {!sel && term && (
         <div className="dev-prod-preview">
           {match
             ? <span className="badge badge-ok">✔ {match.nombre} — {money(match.valorUnitario)} c/u</span>
@@ -498,7 +527,7 @@ function DevParcialPanel({ f }) {
           </tbody>
         </table>
       )}
-      <ScannerModal open={scanOpen} onClose={() => setScanOpen(false)} onCode={onProd} />
+      <ScannerModal open={scanOpen} onClose={() => setScanOpen(false)} onCode={onCode} />
     </div>
   );
 }
