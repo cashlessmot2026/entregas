@@ -56,7 +56,7 @@ function syncDevTotal(devoluciones, f, route) {
     factura: f.numero,
     asesor: f.vendedor,
     causal: f.causal || "",
-    codigoProducto: "12",
+    codigoProducto: (prev && prev.codigoProducto) || "12", // el auxiliar puede cambiarlo en la pestaña Devolución
     descripcion: DEV_TOTAL_DESC,
     cantidad: unidadesDevTotal(f),
     valor: num(f.valorFactura),
@@ -357,6 +357,9 @@ function createActions(set, get) {
     /* ---------- devoluciones ---------- */
     addDevolucion(entry) {
       set((s) => ({ ...s, devoluciones: [...s.devoluciones, { id: uid("dev"), tipo: "parcial", facturaId: null, firma: null, ...entry }] }));
+    },
+    updateDevolucion(id, patch) {
+      set((s) => ({ ...s, devoluciones: s.devoluciones.map((d) => (d.id === id ? { ...d, ...patch } : d)) }));
     },
     deleteDevolucion(id) {
       set((s) => {

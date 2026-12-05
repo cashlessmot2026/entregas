@@ -105,6 +105,7 @@ label{font-size:12px;font-weight:600;color:var(--muted);display:block;margin-bot
 .inp:focus{outline:none;border-color:var(--green);box-shadow:0 0 0 3px rgba(36,87,214,.16);}
 .inp.sm{padding:6px 8px;font-size:13px;}
 .inp-big{font-size:17px;font-weight:700;color:var(--green-dark);}
+.inp-codigo{min-width:70px;max-width:110px;padding:5px 7px;font-size:13px;}
 .field-row{margin-bottom:10px;}
 .field-row.highlight{background:var(--green-light);padding:8px 10px;border-radius:8px;}
 .static-val{font-weight:700;font-size:15px;color:var(--green-dark);padding:6px 0;}

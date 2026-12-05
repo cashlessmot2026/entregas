@@ -103,7 +103,9 @@ export default function Devolucion() {
             ) : devoluciones.map((d) => (
               <tr key={d.id}>
                 <td>{d.fecha}</td><td>{d.placa}</td><td>{d.cliente}</td><td>{d.factura}</td><td>{d.asesor}</td>
-                <td>{d.causal}</td><td>{d.codigoProducto}</td><td>{d.descripcion}</td><td>{d.cantidad}</td><td>{money(d.valor)}</td>
+                <td>{d.causal}</td>
+                <td><input className="inp inp-codigo" value={d.codigoProducto || ""} placeholder="Código" title="Código del producto (editable)"
+                  onChange={(e) => actions.updateDevolucion(d.id, { codigoProducto: e.target.value })} /></td><td>{d.descripcion}</td><td>{d.cantidad}</td><td>{money(d.valor)}</td>
                 <td>{d.firma ? <span className="badge badge-ok">✔ Firmado</span> : <span className="badge badge-danger">Sin firma</span>}</td>
                 <td className="no-print">
                   <button className="btn btn-xs btn-danger" title="Eliminar" onClick={() => {

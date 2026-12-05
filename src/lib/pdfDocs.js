@@ -300,7 +300,7 @@ export async function pdfDevolucion(route, devoluciones, nombreArchivo) {
   const esTotal = (d) => d.tipo === "total" || d.descripcion === "DEVOLUCIÓN TOTAL DE FACTURA";
   const filas = devoluciones.map((d) => {
     const m = /^\s*(\d+)/.exec(d.causal || "");
-    return [d.cliente || "", d.factura || "", d.asesor || "", m ? m[1] : d.causal || "", esTotal(d) ? "12" : d.codigoProducto || "", d.descripcion || "",
+    return [d.cliente || "", d.factura || "", d.asesor || "", m ? m[1] : d.causal || "", d.codigoProducto || (esTotal(d) ? "12" : ""), d.descripcion || "",
       d.cantidad === "" || d.cantidad == null ? "" : String(d.cantidad), ""];
   });
   while (filas.length < 12) filas.push(["", "", "", "", "", "", "", ""]);
@@ -334,4 +334,78 @@ export async function pdfDevolucion(route, devoluciones, nombreArchivo) {
   pdf.text("FIRMA RESPONSABLE DE RECIBO", X + W / 4, fin + hS - 3, { align: "center" });
   lq.forEach((l, i) => pdf.text(l, X + W * 0.75, fin + hS - 3 - (lq.length - 1 - i) * 4.4, { align: "center" }));
   return entregarPdf(pdf, nombreArchivo || `devolucion_${route.placa || "ruta"}_${route.fecha || ""}`);
+}
+
+/* PDF con todos los comprobantes de transferencia de la ruta: una página carta por imagen,
+   la foto lo más grande posible y debajo, como pie de foto, los datos de la factura.
+   items = [{ src, titulo, lineas: ["Etiqueta: valor", ...] }] */
+async function aDataUrl(src) {
+  if (/^data:image\//i.test(src)) return src;
+  const blob = await (await fetch(src)).blob();
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error || new Error("No se pudo leer la imagen"));
+    r.readAsDataURL(blob);
+  });
+}
+
+export async function pdfTransferencias(route, items, nombreArchivo) {
+  const { jsPDF } = await import("jspdf");
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "letter" });
+  const W = pdf.internal.pageSize.getWidth();
+  const H = pdf.internal.pageSize.getHeight();
+  const M = 12;
+  const encabezado = "Comprobantes de transferencia — Placa " + (route.placa || "-") + " · Fecha " + (route.fecha || "-") +
+    " · Planilla " + (route.planilla || "-") + " · Auxiliar " + (route.auxiliar || "-");
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (i > 0) pdf.addPage();
+    pdf.setTextColor(34);
+
+    /* encabezado */
+    pdf.setFont("helvetica", "bold"); pdf.setFontSize(10);
+    const enc = pdf.splitTextToSize(encabezado, W - 2 * M - 26);
+    pdf.text(enc, M, M + 3);
+    pdf.setFont("helvetica", "normal"); pdf.setFontSize(9);
+    pdf.text("Página " + (i + 1) + " de " + items.length, W - M, M + 3, { align: "right" });
+    const yTop = M + 3 + enc.length * 4.2 + 2;
+    pdf.setDrawColor(150); pdf.setLineWidth(0.3);
+    pdf.line(M, yTop, W - M, yTop);
+
+    /* pie de foto: se mide primero para saber cuánto espacio queda para la imagen */
+    pdf.setFont("helvetica", "bold"); pdf.setFontSize(13);
+    const tit = pdf.splitTextToSize(it.titulo || "", W - 2 * M - 6);
+    pdf.setFont("helvetica", "normal"); pdf.setFontSize(11);
+    const lin = (it.lineas || []).flatMap((l) => pdf.splitTextToSize(l, W - 2 * M - 6));
+    const altoPie = 4 + tit.length * 5.6 + lin.length * 5 + 3;
+    const yPie = H - M - altoPie;
+
+    /* imagen ajustada al espacio libre, centrada y sin deformar */
+    const x0 = M, y0 = yTop + 4, bw = W - 2 * M, bh = yPie - 4 - y0;
+    try {
+      const data = await aDataUrl(it.src);
+      const p = pdf.getImageProperties(data);
+      const r = Math.min(bw / p.width, bh / p.height);
+      const w = p.width * r, h = p.height * r;
+      pdf.addImage(data, p.fileType || "JPEG", x0 + (bw - w) / 2, y0 + (bh - h) / 2, w, h);
+    } catch (e) {
+      console.error(e);
+      pdf.setDrawColor(190); pdf.rect(x0, y0, bw, bh);
+      pdf.setFont("helvetica", "italic"); pdf.setFontSize(12); pdf.setTextColor(120);
+      pdf.text("No se pudo cargar la imagen del comprobante", W / 2, y0 + bh / 2, { align: "center" });
+      pdf.setTextColor(34);
+    }
+
+    /* recuadro del pie de foto */
+    pdf.setFillColor(242, 245, 250); pdf.setDrawColor(150);
+    pdf.rect(M, yPie, W - 2 * M, altoPie, "FD");
+    let y = yPie + 4 + 3.2;
+    pdf.setFont("helvetica", "bold"); pdf.setFontSize(13);
+    tit.forEach((t) => { pdf.text(t, M + 3, y); y += 5.6; });
+    pdf.setFont("helvetica", "normal"); pdf.setFontSize(11);
+    lin.forEach((t) => { pdf.text(t, M + 3, y); y += 5; });
+  }
+  return entregarPdf(pdf, nombreArchivo || `transferencias_${route.placa || "ruta"}_${route.fecha || ""}`);
 }

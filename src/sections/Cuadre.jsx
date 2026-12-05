@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { useStore, useToast } from "../store.jsx";
-import { CUADRE_BUCKETS } from "../lib/constants.js";
-import { computeCuadre } from "../lib/calc.js";
-import { money } from "../lib/utils.js";
+import { CUADRE_BUCKETS, FORMA_MIXTA } from "../lib/constants.js";
+import { computeCuadre, facturaValor, facturaSaldoAPagar } from "../lib/calc.js";
+import { money, num, fotosPago } from "../lib/utils.js";
 import Modal from "../components/Modal.jsx";
 
 export default function Cuadre() {
@@ -13,6 +13,56 @@ export default function Cuadre() {
   const diff = Math.round(c.valorTotalPlanilla - c.totalALegalizar);
   const toast = useToast();
   const [generando, setGenerando] = useState(false);
+
+  /* Todas las fotos de comprobante de la ruta (facturas + fuera de picking), cada una con los datos de su factura */
+  const transferencias = useMemo(() => {
+    const items = [];
+    const pagos = (fp, valor, transf, efect) => fp === FORMA_MIXTA
+      ? "Forma de pago: " + fp + " · Transferencia: " + money(num(transf)) + " · Efectivo: " + money(num(efect))
+      : "Forma de pago: " + (fp || "-") + " · Valor transferido: " + money(valor);
+    facturas.forEach((f) => {
+      const fotos = fotosPago(f.transferenciaFoto);
+      const saldo = facturaSaldoAPagar(f, devoluciones);
+      fotos.forEach((src, i) => items.push({
+        src,
+        titulo: "Factura #" + f.numero + (fotos.length > 1 ? " — comprobante " + (i + 1) + " de " + fotos.length : ""),
+        lineas: [
+          "Cliente: " + (f.cliente || "-") + (f.razonSocial && f.razonSocial !== f.cliente ? " · Razón social: " + f.razonSocial : ""),
+          "Vendedor: " + (f.vendedor || "-") + " · Estado: " + (f.estado || "-") + " · Fecha: " + (f.fecha || route.fecha || "-"),
+          "Valor factura: " + money(facturaValor(f)) + " · Saldo a pagar: " + money(saldo),
+          pagos(f.formaPago, saldo, f.mixtoTransferencia, f.mixtoEfectivo),
+          ...(f.observaciones ? ["Observaciones: " + f.observaciones] : [])
+        ]
+      }));
+    });
+    (fueraPicking || []).forEach((r) => {
+      const fotos = fotosPago(r.comprobante);
+      fotos.forEach((src, i) => items.push({
+        src,
+        titulo: "Factura #" + r.numero + " (fuera de picking)" + (fotos.length > 1 ? " — comprobante " + (i + 1) + " de " + fotos.length : ""),
+        lineas: [
+          "Cliente: " + (r.cliente || "-"),
+          "Vendedor: " + (r.vendedor || "-") + " · Estado: " + (r.estado || "-"),
+          "Valor factura: " + money(num(r.valor)),
+          pagos(r.formaPago, num(r.valor), r.mixtoTransferencia, r.mixtoEfectivo),
+          ...(r.observaciones ? ["Observaciones: " + r.observaciones] : [])
+        ]
+      }));
+    });
+    return items;
+  }, [facturas, devoluciones, fueraPicking, route.fecha]);
+  const [generandoTr, setGenerandoTr] = useState(false);
+  const pdfTransf = async () => {
+    if (!transferencias.length) { toast("Esta ruta no tiene fotos de comprobantes de transferencia", "error"); return; }
+    setGenerandoTr(true);
+    try {
+      const { pdfTransferencias } = await import("../lib/pdfDocs.js");
+      await pdfTransferencias(route, transferencias, `transferencias_${route.placa || "ruta"}_${route.fecha || ""}`);
+    } catch (e) {
+      console.error(e);
+      toast("No se pudo generar el PDF: " + (e.message || e), "error");
+    } finally { setGenerandoTr(false); }
+  };
 
   const generarPdf = async () => {
     setGenerando(true);
@@ -70,6 +120,12 @@ export default function Cuadre() {
       </div>
       <div className="panel no-print" style={{ textAlign: "right" }}>
         <button className="btn btn-primary" disabled={generando} onClick={generarPdf}>{generando ? "Generando PDF..." : "🖨️ Generar PDF (tamaño carta)"}</button>
+        <div style={{ marginTop: 10 }}>
+          <button className="btn btn-primary" disabled={generandoTr || !transferencias.length} onClick={pdfTransf}
+            title={transferencias.length ? "Un solo PDF con todas las fotos de transferencia, una por página" : "Esta ruta no tiene fotos de comprobantes"}>
+            {generandoTr ? "Generando PDF..." : "📎 Descargar PDF de transferencias (" + transferencias.length + ")"}
+          </button>
+        </div>
       </div>
 
       <Modal open={!!bucket} title={"Facturas — " + (bucket || "")} onClose={() => setBucket(null)}>
