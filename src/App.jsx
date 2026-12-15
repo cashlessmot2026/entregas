@@ -16,12 +16,16 @@ import Clientes from "./sections/Clientes.jsx";
 import Productos from "./sections/Productos.jsx";
 import CalcEfectivo from "./sections/CalcEfectivo.jsx";
 import Historial from "./sections/Historial.jsx";
+import Chat from "./sections/Chat.jsx";
+import { iniciarChat, detenerChat, useChat, totalNoLeidos } from "./lib/chat.js";
+import { esApp } from "./lib/descarga.js";
 
 const AdminApp = lazy(() => import("./admin/AdminApp.jsx"));
 const Mapas = lazy(() => import("./sections/Mapas.jsx"));
 
 const FILTRO_INICIAL = { estado: "TODOS", entrega: "TODAS", cliente: "TODOS", vendedor: "TODOS", busqueda: "" };
-const NAV_BAJA = ["dashboard", "entregas", "devolucion", "cuadre"];
+const NAV_BAJA = ["dashboard", "entregas", "devolucion", "cuadre", "chat"];
+const NAV_LABEL = { dashboard: "Inicio", entregas: "Facturas", devolucion: "Devol.", cuadre: "Cuadre", chat: "Chat" };
 
 export default function App() {
   const { state, actions } = useStore();
@@ -40,6 +44,16 @@ export default function App() {
   const skipPush = useRef(false); // true cuando el cambio vino del servidor: no se vuelve a subir
 
   const seguimiento = useSeguimiento(state ? state.session : { usuario: "" }, state ? state.route : {});
+
+  // Chat entre auxiliares: consulta periódica y notificaciones mientras haya sesión de auxiliar
+  const chatState = useChat();
+  const chatSinLeer = totalNoLeidos(chatState);
+  const chatUsuario = state && state.session.usuario;
+  const chatPin = state && state.session.pin;
+  useEffect(() => {
+    if (chatUsuario && !admin) iniciarChat({ usuario: chatUsuario, pin: chatPin });
+    else detenerChat();
+  }, [chatUsuario, chatPin, admin]);
 
   const refreshPending = useCallback(() => getPending().then((l) => setPendientes(l.length)), []);
 
@@ -166,6 +180,18 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
+  // al tocar una notificación del chat se abre la pestaña Chat; en el navegador, aviso dentro de la app
+  useEffect(() => {
+    const abrir = () => navigate("chat");
+    const nuevo = (e) => {
+      if (esApp() || document.hidden || !e.detail) return; // en el APK ya sale la notificación del sistema
+      toast(e.detail.titulo + ": " + e.detail.cuerpo, "info");
+    };
+    window.addEventListener("rl-chat-abrir", abrir);
+    window.addEventListener("rl-chat-nuevo", nuevo);
+    return () => { window.removeEventListener("rl-chat-abrir", abrir); window.removeEventListener("rl-chat-nuevo", nuevo); };
+  }, [navigate, toast]);
+
   if (admin) {
     return (
       <Suspense fallback={<div className="loading">Cargando panel...</div>}>
@@ -207,6 +233,7 @@ export default function App() {
   };
 
   const current = SECTIONS.find((s) => s.id === section) || SECTIONS[0];
+  const badges = { chat: chatSinLeer };
   const ofertas = asignadas.filter((r) => r.id !== state.route.rutaId);
 
   return (
@@ -220,6 +247,7 @@ export default function App() {
         onLogout={salir}
         online={online}
         pendientes={pendientes}
+        badges={badges}
       />
       <main className="main">
         <header className="topbar">
@@ -252,6 +280,7 @@ export default function App() {
         {current.id === "efectivo" && <CalcEfectivo />}
         {current.id === "historial" && <Historial />}
         {current.id === "mapas" && <Suspense fallback={<div className="empty">Cargando mapas...</div>}><Mapas /></Suspense>}
+        {current.id === "chat" && <Chat />}
         </ErrorBoundary>
       </main>
 
@@ -261,7 +290,7 @@ export default function App() {
           const s = SECTIONS.find((x) => x.id === id);
           return (
             <button key={id} className={current.id === id ? "active" : ""} onClick={() => navigate(id)}>
-              <span className="ic">{s.icon}</span>{{ dashboard: "Inicio", entregas: "Facturas", devolucion: "Devol.", cuadre: "Cuadre" }[id]}
+              <span className="ic">{s.icon}{badges[id] > 0 && <i className="nav-badge">{badges[id] > 99 ? "99+" : badges[id]}</i>}</span>{NAV_LABEL[id]}
             </button>
           );
         })}

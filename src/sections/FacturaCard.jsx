@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
+import { useCerrarConAtras } from "../lib/atras.js";
 import { useStore, useToast } from "../store.jsx";
 import { money, num, normText, mapEmbedUrl, mapLinkUrl, compressImage, getPosition, navUrl, fotosPago, empaquetarFotos } from "../lib/utils.js";
 import { facturaValor, facturaTotalDescuentos, facturaDevParcialValor, facturaSaldoAPagar } from "../lib/calc.js";
@@ -72,27 +73,16 @@ export function fmtDist(m) {
   return m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(1).replace(".", ",") + " km";
 }
 
-let entradaHistorial = false; // hay una entrada en el historial puesta por la ventana emergente
-
 /* Ventana emergente con el detalle de una factura. Se cierra con la flecha, la ✕
-   o el botón Atrás del celular (se agrega una entrada al historial al abrirla). */
+   o el botón Atrás del celular. */
 export function FacturaPopup({ f, saldo, onClose, onFiltrarCliente }) {
-  const cerrar = useCallback(() => {
-    if (entradaHistorial) window.history.back();
-    else onClose();
-  }, [onClose]);
+  const cerrar = useCerrarConAtras(onClose);
 
   useEffect(() => {
-    if (!entradaHistorial) { window.history.pushState({ facPop: true }, ""); entradaHistorial = true; }
-    const onPop = () => { entradaHistorial = false; onClose(); };
-    window.addEventListener("popstate", onPop);
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("popstate", onPop);
-      document.body.style.overflow = prev;
-    };
-  }, [onClose]);
+    return () => { document.body.style.overflow = prev; };
+  }, []);
 
   return (
     <div className="fac-pop" role="dialog" aria-modal="true">

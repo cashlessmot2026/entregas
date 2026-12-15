@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { SECTIONS } from "../lib/constants.js";
 import InstallButton from "./InstallButton.jsx";
 
-export default function Sidebar({ current, onNavigate, open, onClose, auxiliar, onLogout, online, pendientes }) {
+export default function Sidebar({ current, onNavigate, open, onClose, auxiliar, onLogout, online, pendientes, badges = {} }) {
   const [hideScroll, setHideScroll] = useState(false);
   const last = useRef(0);
 
@@ -43,6 +43,7 @@ export default function Sidebar({ current, onNavigate, open, onClose, auxiliar, 
         {SECTIONS.map((s) => (
           <a key={s.id} className={"navlink" + (current === s.id ? " active" : "")} onClick={() => onNavigate(s.id)}>
             <span className="ic">{s.icon}</span> {s.label}
+            {badges[s.id] > 0 && <span className="nav-badge inline">{badges[s.id]}</span>}
           </a>
         ))}
         <div className="sidebar-foot">

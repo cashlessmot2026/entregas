@@ -71,6 +71,14 @@ export const auxApi = {
   historial: (usuario, pin) => rpc("aux_historial", { p_usuario: usuario, p_pin: pin, p_limit: 120 }),
   clientesGps: (usuario, pin) => rpc("aux_clientes_gps", { p_usuario: usuario, p_pin: pin }),
   productos: (usuario, pin) => rpc("aux_productos", { p_usuario: usuario, p_pin: pin }),
+  chatContactos: (usuario, pin) => rpc("aux_chat_contactos", { p_usuario: usuario, p_pin: pin }),
+  chatMensajes: (usuario, pin, desde) => rpc("aux_chat_mensajes", { p_usuario: usuario, p_pin: pin, p_desde: desde || 0 }),
+  chatAdjunto: (usuario, pin, id) => rpc("aux_chat_adjunto", { p_usuario: usuario, p_pin: pin, p_id: id }),
+  chatEnviar: (usuario, pin, m) => rpc("aux_chat_enviar", {
+    p_usuario: usuario, p_pin: pin, p_para: m.para || null, p_tipo: m.tipo, p_texto: m.texto || null,
+    p_adj_nombre: m.adjNombre || null, p_adj_mime: m.adjMime || null, p_adj_tamano: m.adjTamano || null,
+    p_adj_duracion: m.adjDuracion || null, p_adjunto: m.adjunto || null, p_miniatura: m.miniatura || null
+  }),
   /* p = null apaga el seguimiento; si no, { lat, lng, precision, velocidad } */
   ubicacion: (usuario, pin, placa, planilla, p) => rpc("aux_ubicacion", {
     p_usuario: usuario, p_pin: pin, p_placa: placa || "", p_planilla: planilla || "",

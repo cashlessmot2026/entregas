@@ -1017,6 +1017,149 @@ end $$;
 -- =====================================================================
 --  Permisos: solo las funciones públicas quedan abiertas a la llave anon
 -- =====================================================================
+
+-- =====================================================================
+--  CHAT ENTRE AUXILIARES (v1.22)
+--  Grupo de todos los auxiliares (para_id null) y chats privados (para_id = destinatario).
+--  Texto, imágenes, documentos y notas de voz (el archivo va en "adjunto" como data URL).
+--  Los mensajes se BORRAN a las 24 horas: en cada consulta/envío y, si pg_cron está
+--  disponible, también con una tarea cada hora. El admin no tiene acceso.
+-- =====================================================================
+create table if not exists public.chat_mensajes (
+  id            bigint generated always as identity primary key,
+  creado_at     timestamptz not null default now(),
+  de_id         uuid not null references public.auxiliares(id) on delete cascade,
+  para_id       uuid references public.auxiliares(id) on delete cascade,  -- null = grupo
+  tipo          text not null default 'texto',                            -- texto | imagen | documento | audio
+  texto         text,
+  adj_nombre    text,
+  adj_mime      text,
+  adj_tamano    int,
+  adj_duracion  numeric,
+  miniatura     text,   -- vista previa pequeña de las imágenes
+  adjunto       text    -- archivo completo (data URL); se pide aparte con aux_chat_adjunto
+);
+alter table public.chat_mensajes enable row level security;
+create index if not exists chat_mensajes_creado_idx on public.chat_mensajes (creado_at);
+create index if not exists chat_mensajes_para_idx   on public.chat_mensajes (para_id);
+create index if not exists chat_mensajes_de_idx     on public.chat_mensajes (de_id);
+
+create or replace function public._chat_limpiar() returns void
+language sql security definer set search_path = public as $$
+  delete from public.chat_mensajes where creado_at < now() - interval '24 hours';
+$$;
+revoke all on function public._chat_limpiar() from public, anon, authenticated;
+
+create or replace function public._chat_json(m public.chat_mensajes) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'id', m.id, 'creado_at', m.creado_at, 'de_id', m.de_id,
+    'de_nombre', (select a.nombre from public.auxiliares a where a.id = m.de_id),
+    'para_id', m.para_id, 'tipo', m.tipo, 'texto', m.texto,
+    'adj_nombre', m.adj_nombre, 'adj_mime', m.adj_mime, 'adj_tamano', m.adj_tamano,
+    'adj_duracion', m.adj_duracion, 'miniatura', m.miniatura);
+$$;
+revoke all on function public._chat_json(public.chat_mensajes) from public, anon, authenticated;
+
+-- Auxiliares con los que se puede chatear (activos y con PIN), sin incluirme
+create or replace function public.aux_chat_contactos(p_usuario text, p_pin text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare yo public.auxiliares;
+begin
+  yo := public._check_aux(p_usuario, p_pin);
+  return jsonb_build_object(
+    'yo', jsonb_build_object('id', yo.id, 'nombre', yo.nombre),
+    'contactos', coalesce((
+      select jsonb_agg(jsonb_build_object('id', a.id, 'nombre', a.nombre) order by a.nombre)
+      from public.auxiliares a
+      where a.activo and a.pin_hash is not null and a.id <> yo.id), '[]'::jsonb));
+end $$;
+
+-- Mensajes nuevos (id > p_desde) de las últimas 24 h que me tocan: grupo, enviados a mí o por mí
+create or replace function public.aux_chat_mensajes(p_usuario text, p_pin text, p_desde bigint default 0) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare yo public.auxiliares;
+begin
+  yo := public._check_aux(p_usuario, p_pin);
+  perform public._chat_limpiar();
+  return jsonb_build_object(
+    'yo', jsonb_build_object('id', yo.id, 'nombre', yo.nombre),
+    'mensajes', coalesce((
+      select jsonb_agg(public._chat_json(c) order by c.id)
+      from public.chat_mensajes c
+      where c.id in (select m.id from public.chat_mensajes m
+                     where m.id > coalesce(p_desde, 0)
+                       and m.creado_at >= now() - interval '24 hours'
+                       and (m.para_id is null or m.para_id = yo.id or m.de_id = yo.id)
+                     order by m.id limit 500)), '[]'::jsonb));
+end $$;
+
+create or replace function public.aux_chat_enviar(
+  p_usuario text, p_pin text, p_para uuid, p_tipo text, p_texto text,
+  p_adj_nombre text default null, p_adj_mime text default null, p_adj_tamano int default null,
+  p_adj_duracion numeric default null, p_adjunto text default null, p_miniatura text default null
+) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare yo public.auxiliares; m public.chat_mensajes;
+begin
+  yo := public._check_aux(p_usuario, p_pin);
+  if coalesce(p_tipo, '') not in ('texto', 'imagen', 'documento', 'audio') then
+    raise exception 'Tipo de mensaje no válido';
+  end if;
+  if p_tipo = 'texto' and coalesce(trim(p_texto), '') = '' then
+    raise exception 'El mensaje está vacío';
+  end if;
+  if p_tipo <> 'texto' and coalesce(p_adjunto, '') = '' then
+    raise exception 'Falta el archivo adjunto';
+  end if;
+  if length(coalesce(p_adjunto, '')) > 9000000 then
+    raise exception 'El archivo es muy grande (máximo 6 MB)';
+  end if;
+  if length(coalesce(p_texto, '')) > 4000 then
+    raise exception 'El mensaje es muy largo';
+  end if;
+  if p_para is not null and not exists (select 1 from public.auxiliares a where a.id = p_para and a.activo) then
+    raise exception 'El destinatario no existe o está inactivo';
+  end if;
+  perform public._chat_limpiar();
+  insert into public.chat_mensajes (de_id, para_id, tipo, texto, adj_nombre, adj_mime, adj_tamano, adj_duracion, adjunto, miniatura)
+  values (yo.id, p_para, p_tipo, nullif(trim(coalesce(p_texto, '')), ''), p_adj_nombre, p_adj_mime, p_adj_tamano,
+          p_adj_duracion, p_adjunto, p_miniatura)
+  returning * into m;
+  return public._chat_json(m);
+end $$;
+
+-- Archivo completo de un mensaje (solo si el mensaje me toca)
+create or replace function public.aux_chat_adjunto(p_usuario text, p_pin text, p_id bigint) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+declare yo public.auxiliares; r text;
+begin
+  yo := public._check_aux(p_usuario, p_pin);
+  select m.adjunto into r from public.chat_mensajes m
+  where m.id = p_id and m.creado_at >= now() - interval '24 hours'
+    and (m.para_id is null or m.para_id = yo.id or m.de_id = yo.id);
+  if r is null then raise exception 'El archivo ya no está disponible (los mensajes se borran a las 24 horas)'; end if;
+  return r;
+end $$;
+
+-- Borrado automático cada hora con pg_cron (si el proyecto lo permite; si no, basta el borrado en cada consulta)
+do $cron$
+begin
+  begin
+    execute 'create extension if not exists pg_cron';
+  exception when others then
+    raise notice 'pg_cron no disponible: %', sqlerrm;
+  end;
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    begin
+      execute $q$select cron.schedule('chat_borrar_24h', '17 * * * *', $c$delete from public.chat_mensajes where creado_at < now() - interval '24 hours'$c$)$q$;
+    exception when others then
+      raise notice 'No se pudo programar el borrado del chat: %', sqlerrm;
+    end;
+  end if;
+end
+$cron$;
+
 grant execute on function
   public.admin_login(text),
   public.admin_cambiar_pass(text, text),
@@ -1045,7 +1188,11 @@ grant execute on function
   public.admin_guardar_producto(text, text, text, text, numeric, text),
   public.admin_eliminar_producto(text, text),
   public.admin_importar_productos(text, jsonb),
-  public.aux_productos(text, text)
+  public.aux_productos(text, text),
+  public.aux_chat_contactos(text, text),
+  public.aux_chat_mensajes(text, text, bigint),
+  public.aux_chat_enviar(text, text, uuid, text, text, text, text, int, numeric, text, text),
+  public.aux_chat_adjunto(text, text, bigint)
 to anon, authenticated;
 
 -- Refresca la caché de esquema de la API para que las funciones nuevas se vean de inmediato
