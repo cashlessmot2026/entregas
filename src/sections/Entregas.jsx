@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useState, useDeferredValue } from "react";
+import { useCallback, useEffect, useMemo, useState, useDeferredValue } from "react";
 import { useStore } from "../store.jsx";
-import { normText, money } from "../lib/utils.js";
+import { normText, money, getPosition } from "../lib/utils.js";
 import { facturaSaldoAPagar } from "../lib/calc.js";
-import FacturaCard from "./FacturaCard.jsx";
+import { useClientesGps, gpsDeCliente } from "../lib/gpsClientes.js";
+import FacturaCard, { FacturaPopup } from "./FacturaCard.jsx";
 
 const ESTADO_CHIPS = ["TODOS", "OK", "Dev Parcial", "Dev Total", "Reenvío"];
 const ENTREGA_CHIPS = [
@@ -11,11 +12,86 @@ const ENTREGA_CHIPS = [
   { v: "ENTREGADAS", label: "Entregadas" }
 ];
 
+/* Distancia en metros entre dos puntos GPS (fórmula de Haversine) */
+function distancia(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/* Orden de visita: parte del último cliente visitado (la entrega confirmada más reciente con GPS;
+   si aún no hay, de la ubicación del celular) y va siempre al cliente pendiente más cercano.
+   Al final: pendientes sin GPS (en el orden de la planilla) y luego las ya entregadas (la más reciente primero). */
+function ordenarPorCercania(facturas, coordsDe, miPos) {
+  const info = {};
+  const entregadas = facturas.filter((f) => f.confirmada)
+    .sort((a, b) => String(b.entregadaAt || "").localeCompare(String(a.entregadaAt || "")));
+  let actual = null, desde = "";
+  for (const f of entregadas) { const c = coordsDe(f); if (c) { actual = c; desde = "del último cliente visitado"; break; } }
+  if (!actual && miPos) { actual = miPos; desde = "de tu ubicación"; }
+
+  const pendientes = facturas.filter((f) => !f.confirmada);
+  let conGps = pendientes.filter((f) => coordsDe(f));
+  const sinGps = pendientes.filter((f) => !coordsDe(f));
+  const orden = [];
+  let pos = 0;
+  while (conGps.length) {
+    let mejor = 0, dMejor = Infinity;
+    if (actual) {
+      conGps.forEach((f, i) => { const d = distancia(actual, coordsDe(f)); if (d < dMejor) { dMejor = d; mejor = i; } });
+    }
+    const f = conGps[mejor];
+    conGps = conGps.filter((_, i) => i !== mejor);
+    const c = coordsDe(f);
+    pos += 1;
+    info[f.id] = { pos, dist: actual ? dMejor : null, desde, aprox: !!c.aprox };
+    orden.push(f);
+    actual = c;
+  }
+  sinGps.forEach((f) => { info[f.id] = { sinGps: true }; orden.push(f); });
+  entregadas.forEach((f) => orden.push(f));
+  return { orden, info };
+}
+
 export default function Entregas({ filtro, setFiltro }) {
   const { state } = useStore();
-  const [expandidas, setExpandidas] = useState(() => new Set());
+  const [abierta, setAbierta] = useState(null);
+  const [modoOrden, setModoOrden] = useState(() => localStorage.getItem("rl_orden_facturas") || "cerca");
+  const [miPos, setMiPos] = useState(null);
   const { facturas, devoluciones } = state;
   const busqueda = useDeferredValue(filtro.busqueda);
+  const gpsSrv = useClientesGps(state.session);
+
+  const cambiarOrden = (m) => { setModoOrden(m); localStorage.setItem("rl_orden_facturas", m); };
+
+  /* GPS de cada factura (el de la entrega, el registrado del cliente o uno aproximado por el nombre) */
+  const { porNombre, porNucleo } = gpsSrv;
+  const coords = useMemo(() => {
+    const gps = { porNombre, porNucleo };
+    const porCliente = {};
+    facturas.forEach((f) => { const k = normText(f.cliente); (porCliente[k] = porCliente[k] || []).push(f); });
+    const m = {};
+    facturas.forEach((f) => {
+      const propias = f.lat != null && f.lng != null && f.lat !== "" ? [f] : (porCliente[normText(f.cliente)] || [f]);
+      m[f.id] = gpsDeCliente([f.cliente, f.razonSocial], propias, gps);
+    });
+    return m;
+  }, [facturas, porNombre, porNucleo]);
+
+  // Si todavía no hay ningún cliente visitado con GPS, se parte de la ubicación del celular
+  const hayVisitadoConGps = useMemo(() => facturas.some((f) => f.confirmada && coords[f.id]), [facturas, coords]);
+  useEffect(() => {
+    if (modoOrden !== "cerca" || hayVisitadoConGps || miPos || !facturas.length) return;
+    let vivo = true;
+    getPosition(8000).then((p) => { if (vivo) setMiPos(p); }).catch(() => {});
+    return () => { vivo = false; };
+  }, [modoOrden, hayVisitadoConGps, miPos, facturas.length]);
+
+  const ordenado = useMemo(() => {
+    if (modoOrden !== "cerca") return { orden: facturas, info: {} };
+    return ordenarPorCercania(facturas, (f) => coords[f.id], miPos);
+  }, [facturas, coords, miPos, modoOrden]);
 
   const clientesRuta = useMemo(
     () => Array.from(new Set(facturas.map((f) => f.cliente.trim()).filter(Boolean))).sort(),
@@ -32,7 +108,7 @@ export default function Entregas({ filtro, setFiltro }) {
   }, [facturas]);
 
   const lista = useMemo(() => {
-    let l = facturas;
+    let l = ordenado.orden;
     if (filtro.estado !== "TODOS") l = l.filter((f) => f.estado === filtro.estado);
     if (filtro.entrega === "PENDIENTES") l = l.filter((f) => !f.confirmada);
     if (filtro.entrega === "ENTREGADAS") l = l.filter((f) => f.confirmada);
@@ -46,13 +122,14 @@ export default function Entregas({ filtro, setFiltro }) {
       });
     }
     return l;
-  }, [facturas, filtro, busqueda]);
+  }, [ordenado, filtro, busqueda]);
 
   const totalLista = useMemo(() => lista.reduce((s, f) => s + facturaSaldoAPagar(f, devoluciones), 0), [lista, devoluciones]);
 
   const set = (patch) => setFiltro((f) => ({ ...f, ...patch }));
-  const toggle = useCallback((id) => setExpandidas((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; }), []);
-  const collapse = useCallback((id) => setExpandidas((s) => { const n = new Set(s); n.delete(id); return n; }), []);
+  const abrir = useCallback((id) => setAbierta(id), []);
+  const cerrar = useCallback(() => setAbierta(null), []);
+  const facAbierta = abierta ? facturas.find((f) => f.id === abierta) : null;
   const filtrarCliente = useCallback((c) => {
     setFiltro((f) => ({ ...f, cliente: c, busqueda: "" }));
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -98,6 +175,10 @@ export default function Entregas({ filtro, setFiltro }) {
               <span key={c.v} className={"chip" + (filtro.entrega === c.v ? " active" : "")} onClick={() => set({ entrega: c.v })}>{c.label}</span>
             ))}
           </div>
+          <div className="chip-group">
+            <span className={"chip" + (modoOrden === "cerca" ? " active" : "")} onClick={() => cambiarOrden("cerca")}>🧭 Por cercanía</span>
+            <span className={"chip" + (modoOrden === "planilla" ? " active" : "")} onClick={() => cambiarOrden("planilla")}>📋 Orden de planilla</span>
+          </div>
           <span className="count-lbl">{lista.length} factura(s) · {money(totalLista)} a recaudar</span>
         </div>
 
@@ -110,9 +191,8 @@ export default function Entregas({ filtro, setFiltro }) {
             <FacturaCard
               key={f.id}
               f={f}
-              expandida={expandidas.has(f.id)}
-              onToggle={toggle}
-              onCollapse={collapse}
+              onOpen={abrir}
+              orden={ordenado.info[f.id]}
               saldo={facturaSaldoAPagar(f, devoluciones)}
               facturasDelCliente={facturasPorCliente[normText(f.cliente)] || 0}
               onFiltrarCliente={filtrarCliente}
@@ -120,6 +200,14 @@ export default function Entregas({ filtro, setFiltro }) {
           ))
         )}
       </div>
+      {facAbierta && (
+        <FacturaPopup
+          f={facAbierta}
+          saldo={facturaSaldoAPagar(facAbierta, devoluciones)}
+          onClose={cerrar}
+          onFiltrarCliente={filtrarCliente}
+        />
+      )}
     </>
   );
 }

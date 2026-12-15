@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useStore, useToast } from "../store.jsx";
 import { money, num, normText, mapEmbedUrl, mapLinkUrl, compressImage, getPosition, navUrl, fotosPago, empaquetarFotos } from "../lib/utils.js";
 import { facturaValor, facturaTotalDescuentos, facturaDevParcialValor, facturaSaldoAPagar } from "../lib/calc.js";
@@ -22,19 +22,20 @@ export function EstadoBadge({ estado }) {
   return <span className={"badge " + m.cls}>{m.icon} {m.label}</span>;
 }
 
-/* Tarjeta de factura. Cerrada solo muestra el encabezado y no se vuelve a pintar
-   si su factura no cambió (más rápido con rutas de muchas facturas). */
-function FacturaCard({ f, saldo, expandida, onToggle, onCollapse, facturasDelCliente, onFiltrarCliente }) {
+/* Tarjeta de factura (solo el encabezado). Al tocarla se abre la ventana emergente con el detalle.
+   No se vuelve a pintar si su factura no cambió (más rápido con rutas de muchas facturas). */
+function FacturaCard({ f, saldo, onOpen, facturasDelCliente, onFiltrarCliente, orden }) {
   let stateClass = "";
   if (["Dev Total", "Dev Parcial", "Reenvío"].includes(f.estado)) stateClass = " fac-state-rojo";
   else if (!f.confirmada) stateClass = " fac-state-amarillo";
 
   return (
-    <div className={"fac-card" + (expandida ? " expanded" : "") + stateClass}>
-      <div className="fac-head fac-toggle" onClick={() => onToggle(f.id)}>
+    <div className={"fac-card" + stateClass}>
+      <div className="fac-head fac-toggle" onClick={() => onOpen(f.id)}>
         <div>
           <div className="fac-title">
-            {expandida ? "▾" : "▸"} Factura #{f.numero} <EstadoBadge estado={f.estado} />
+            {orden && orden.pos ? <span className={"fac-orden" + (orden.pos === 1 ? " next" : "")}>{orden.pos}</span> : null}
+            Factura #{f.numero} <EstadoBadge estado={f.estado} />
             {f.confirmada && <span className="badge badge-ok">Entregada</span>}
           </div>
           <div className="fac-sub">
@@ -44,22 +45,73 @@ function FacturaCard({ f, saldo, expandida, onToggle, onCollapse, facturasDelCli
                 {facturasDelCliente} facturas
               </span>
             )}
-            {" · Vendedor: " + (f.vendedor || "-")}
-            {f.sucursal && normText(f.sucursal) !== normText(f.cliente) ? " · " + f.sucursal : ""}
           </div>
-          {f.razonSocial && <div className="fac-sub">Razón social: <b>{f.razonSocial}</b>{f.cantidadInv ? " · Cant.: " + f.cantidadInv : ""}</div>}
+          {orden && (orden.pos || orden.sinGps) ? (
+            <div className="fac-sub fac-dist">
+              {orden.sinGps
+                ? "📍 Sin ubicación GPS: va al final"
+                : (orden.pos === 1 ? "🧭 Siguiente parada" : "🧭 Parada " + orden.pos) +
+                  (orden.dist == null ? "" : orden.dist < 30 && orden.pos > 1 ? " · mismo lugar que la anterior"
+                    : " · a " + fmtDist(orden.dist) + (orden.pos === 1 ? " " + orden.desde : " de la anterior")) +
+                  (orden.aprox ? " · ubicación aprox." : "")}
+            </div>
+          ) : null}
         </div>
         <div className="fac-total">
           {money(saldo)}
           <div className="fac-total-label">{facturaValor(f) ? "Valor factura: " + money(facturaValor(f)) : "⚠ Sin valor digitado"}</div>
         </div>
       </div>
-      {expandida && <FacturaDetalle f={f} onCollapse={onCollapse} onFiltrarCliente={onFiltrarCliente} />}
     </div>
   );
 }
 
 export default memo(FacturaCard);
+
+export function fmtDist(m) {
+  return m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(1).replace(".", ",") + " km";
+}
+
+let entradaHistorial = false; // hay una entrada en el historial puesta por la ventana emergente
+
+/* Ventana emergente con el detalle de una factura. Se cierra con la flecha, la ✕
+   o el botón Atrás del celular (se agrega una entrada al historial al abrirla). */
+export function FacturaPopup({ f, saldo, onClose, onFiltrarCliente }) {
+  const cerrar = useCallback(() => {
+    if (entradaHistorial) window.history.back();
+    else onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!entradaHistorial) { window.history.pushState({ facPop: true }, ""); entradaHistorial = true; }
+    const onPop = () => { entradaHistorial = false; onClose(); };
+    window.addEventListener("popstate", onPop);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+
+  return (
+    <div className="fac-pop" role="dialog" aria-modal="true">
+      <div className="fac-pop-box">
+        <div className="fac-pop-head">
+          <button type="button" className="fac-pop-btn" onClick={cerrar} aria-label="Volver a la lista">←</button>
+          <div className="fac-pop-title">
+            <div>Factura #{f.numero} <EstadoBadge estado={f.estado} />{f.confirmada && <span className="badge badge-ok">Entregada</span>}</div>
+            <small>{f.cliente || "Sin nombre de cliente"} · {money(saldo)}</small>
+          </div>
+          <button type="button" className="fac-pop-btn" onClick={cerrar} aria-label="Cerrar">✕</button>
+        </div>
+        <div className="fac-pop-body">
+          <FacturaDetalle f={f} onCollapse={cerrar} onFiltrarCliente={(c) => { cerrar(); onFiltrarCliente(c); }} />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
   const { state, actions } = useStore();
@@ -69,6 +121,7 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
   const [firmaOpen, setFirmaOpen] = useState(false);
   const [nuevoVendedor, setNuevoVendedor] = useState(null);
   const [gpsBusy, setGpsBusy] = useState(false);
+  const [verDatos, setVerDatos] = useState(() => !String(f.cliente || "").trim());
   const [gpsAuto, setGpsAuto] = useState(() => localStorage.getItem("rl_gps_auto") !== "0");
   const { route, devoluciones, vendedores } = state;
   const upd = (patch) => actions.updateFactura(f.id, patch);
@@ -123,7 +176,7 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
   };
 
   const confirmar = async () => {
-    if (!f.cliente.trim()) { toast("Escribe el nombre del cliente antes de confirmar", "error"); return; }
+    if (!f.cliente.trim()) { setVerDatos(true); toast("Escribe el nombre del cliente antes de confirmar (en «Datos del cliente»)", "error"); return; }
     if (!valor) { toast("Digita el valor de la factura antes de confirmar", "error"); return; }
     if (!f.formaPago && f.estado !== "Dev Total" && f.estado !== "Reenvío" && saldo > 0) {
       toast("Selecciona la forma de pago antes de confirmar", "error"); return;
@@ -153,13 +206,9 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
 
   return (
     <div className="fac-collapsible">
-      {/* ---------- Cliente y vendedor ---------- */}
-      <div className="fac-body">
+      {/* ---------- Ubicación (siempre visible) ---------- */}
+      <div className="fac-body fac-body-1">
         <div className="fac-col">
-          <div className="field-row">
-            <label>Nombre del cliente *</label>
-            <ClienteInput value={f.cliente} onCommit={(v) => upd({ cliente: v })} />
-          </div>
           {otrasDelCliente.length > 0 && (
             <div className="cli-facturas">
               <div className="cli-facturas-title">Facturas a nombre de este cliente en la ruta ({otrasDelCliente.length + 1})</div>
@@ -174,6 +223,37 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
               <button className="btn btn-xs btn-outline" onClick={() => onFiltrarCliente(f.cliente.trim())}>Ver solo las facturas de este cliente</button>
             </div>
           )}
+          <div className="gps-box">
+            <div className="gps-title">📍 Ubicación GPS del cliente <span className="muted">(opcional)</span></div>
+            {f.lat != null
+              ? <div className="gps-val">✔ Guardada: {f.lat}, {f.lng}</div>
+              : gpsCli
+                ? <div className="gps-val">📌 Registrada del cliente: {gpsCli.lat.toFixed(6)}, {gpsCli.lng.toFixed(6)}{gpsCli.aprox && <span className="muted"> (aprox.: “{gpsCli.ref}”)</span>}</div>
+                : <div className="gps-val muted">Sin coordenadas guardadas en esta entrega.</div>}
+            <div className="gps-actions">
+              <button className="btn btn-xs btn-outline" disabled={gpsBusy} onClick={() => guardarUbicacion()}>{gpsBusy ? "Buscando GPS..." : f.lat != null ? "↻ Actualizar ubicación" : "📍 Guardar mi ubicación"}</button>
+              {gpsCli && (
+                <a className="btn btn-xs btn-primary" target="_blank" rel="noreferrer" href={navUrl(gpsCli.lat, gpsCli.lng)}>🧭 Navegar</a>
+              )}
+            </div>
+            <label className="check-row"><input type="checkbox" checked={gpsAuto} onChange={(e) => toggleGpsAuto(e.target.checked)} /> Guardar la ubicación automáticamente al confirmar la entrega</label>
+          </div>
+        </div>
+      </div>
+
+      {/* ---------- Datos del cliente (ocultos hasta tocar el botón) ---------- */}
+      <div className="fac-datos-toggle">
+        <button type="button" className="btn btn-sm btn-outline" onClick={() => setVerDatos((v) => !v)}>
+          {verDatos ? "▾ Ocultar datos del cliente" : "▸ Ver datos del cliente (nombre, vendedor, dirección, teléfono...)"}
+        </button>
+      </div>
+      {verDatos && (
+        <div className="fac-body">
+          <div className="fac-col">
+          <div className="field-row">
+            <label>Nombre del cliente *</label>
+            <ClienteInput value={f.cliente} onCommit={(v) => upd({ cliente: v })} />
+          </div>
           <div className="grid grid-2">
             <div className="field-row">
               <label>Vendedor</label>
@@ -224,9 +304,8 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
               <div className="static-val muted">{f.planilla || route.planilla || "-"}</div>
             </div>
           </div>
-        </div>
-
-        <div className="fac-col">
+          </div>
+          <div className="fac-col">
           <div className="grid grid-2">
             <div className="field-row">
               <label>Dirección</label>
@@ -244,23 +323,9 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
             </>
           ) : <div className="static-val muted">Agrega la dirección para ver el mapa.</div>}
           {f.telefono && <a className="btn btn-xs btn-outline" style={{ marginTop: 6, marginLeft: 6 }} href={"tel:" + f.telefono}>📞 Llamar</a>}
-          <div className="gps-box">
-            <div className="gps-title">📍 Ubicación GPS del cliente <span className="muted">(opcional)</span></div>
-            {f.lat != null
-              ? <div className="gps-val">✔ Guardada: {f.lat}, {f.lng}</div>
-              : gpsCli
-                ? <div className="gps-val">📌 Registrada del cliente: {gpsCli.lat.toFixed(6)}, {gpsCli.lng.toFixed(6)}{gpsCli.aprox && <span className="muted"> (aprox.: “{gpsCli.ref}”)</span>}</div>
-                : <div className="gps-val muted">Sin coordenadas guardadas en esta entrega.</div>}
-            <div className="gps-actions">
-              <button className="btn btn-xs btn-outline" disabled={gpsBusy} onClick={() => guardarUbicacion()}>{gpsBusy ? "Buscando GPS..." : f.lat != null ? "↻ Actualizar ubicación" : "📍 Guardar mi ubicación"}</button>
-              {gpsCli && (
-                <a className="btn btn-xs btn-primary" target="_blank" rel="noreferrer" href={navUrl(gpsCli.lat, gpsCli.lng)}>🧭 Navegar</a>
-              )}
-            </div>
-            <label className="check-row"><input type="checkbox" checked={gpsAuto} onChange={(e) => toggleGpsAuto(e.target.checked)} /> Guardar la ubicación automáticamente al confirmar la entrega</label>
           </div>
         </div>
-      </div>
+      )}
 
       {/* ---------- Valor, descuentos y pago ---------- */}
       <div className="fac-body">
@@ -402,7 +467,7 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
         </div>
       </div>
 
-      {f.estado === "Dev Parcial" && <DevParcialPanel f={f} />}
+      {f.estado === "Dev Parcial" && <DevParcialPanel f={f} onFaltaDato={() => setVerDatos(true)} />}
 
       <div className="fac-actions">
         <button className="btn btn-sm btn-outline" onClick={() => exportar("pdf")}>📄 PDF</button>
@@ -429,7 +494,7 @@ function ClienteInput({ value, onCommit }) {
 }
 
 /* Devolución parcial: producto (opcional, de la base de productos), cantidad y valor devuelto (manual) */
-function DevParcialPanel({ f }) {
+function DevParcialPanel({ f, onFaltaDato }) {
   const { state, actions } = useStore();
   const toast = useToast();
   const [prod, setProd] = useState("");
@@ -467,7 +532,7 @@ function DevParcialPanel({ f }) {
     if (!(match || term) || !num(cant)) { toast("Indica producto y cantidad a devolver", "error"); return; }
     if (!num(valor)) { toast("Digita el valor de la devolución", "error"); return; }
     if (!f.causal) { toast("Selecciona la causal de la devolución antes de continuar", "error"); return; }
-    if (!f.vendedor) { toast("Selecciona el vendedor antes de continuar", "error"); return; }
+    if (!f.vendedor) { if (onFaltaDato) onFaltaDato(); toast("Selecciona el vendedor (en «Datos del cliente») antes de continuar", "error"); return; }
     if (total + num(valor) > facturaValor(f)) { toast("El valor devuelto supera el valor de la factura", "error"); return; }
     const nombre = match ? match.nombre : term;
     actions.addDevolucion({
