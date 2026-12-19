@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
 import { useCerrarConAtras } from "../lib/atras.js";
 import { useStore, useToast } from "../store.jsx";
 import { money, num, normText, mapEmbedUrl, mapLinkUrl, compressImage, getPosition, navUrl, fotosPago, empaquetarFotos } from "../lib/utils.js";
@@ -9,7 +9,10 @@ import CommitInput from "../components/CommitInput.jsx";
 import Autocomplete, { opcionesProductos, opcionesClientes, buscarProducto } from "../components/Autocomplete.jsx";
 import SignatureModal from "../components/SignatureModal.jsx";
 import ScannerModal from "../components/ScannerModal.jsx";
-import { useClientesGps, gpsDeCliente } from "../lib/gpsClientes.js";
+import { useClientesGps, gpsDeCliente, guardarGpsCliente } from "../lib/gpsClientes.js";
+
+// el mapa con puntero (Leaflet) se carga solo cuando se abre
+const MapaPuntero = lazy(() => import("../components/MapaPuntero.jsx"));
 
 const BADGES = {
   "OK": { cls: "badge-ok", icon: "✔", label: "OK" },
@@ -111,6 +114,7 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
   const [firmaOpen, setFirmaOpen] = useState(false);
   const [nuevoVendedor, setNuevoVendedor] = useState(null);
   const [gpsBusy, setGpsBusy] = useState(false);
+  const [ubicarMapa, setUbicarMapa] = useState(false);
   const [verDatos, setVerDatos] = useState(() => !String(f.cliente || "").trim());
   const [gpsAuto, setGpsAuto] = useState(() => localStorage.getItem("rl_gps_auto") !== "0");
   const { route, devoluciones, vendedores } = state;
@@ -163,6 +167,18 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
       if (!silencioso) toast(e.message, "error");
       return null;
     } finally { setGpsBusy(false); }
+  };
+
+  /* Ubicación puesta con el puntero del mapa: queda en esta factura (y en las otras del mismo cliente
+     en la ruta) y en la tabla de clientes del servidor, para todos los auxiliares. */
+  const guardarDesdeMapa = async (lat, lng) => {
+    const nombre = String(f.cliente || "").trim();
+    if (!nombre) { setVerDatos(true); toast("Escribe primero el nombre del cliente (en «Datos del cliente»)", "error"); return; }
+    upd({ lat, lng });
+    otrasDelCliente.forEach((x) => actions.updateFactura(x.id, { lat, lng }));
+    const r = await guardarGpsCliente(state.session, { nombre, lat, lng, direccion: f.direccion });
+    setUbicarMapa(false);
+    toast(r.ok ? "Ubicación del cliente guardada" : "Ubicación guardada en el equipo; se subirá al servidor cuando haya internet", r.ok ? "success" : "info");
   };
 
   const confirmar = async () => {
@@ -221,11 +237,22 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
                 ? <div className="gps-val">📌 Registrada del cliente: {gpsCli.lat.toFixed(6)}, {gpsCli.lng.toFixed(6)}{gpsCli.aprox && <span className="muted"> (aprox.: “{gpsCli.ref}”)</span>}</div>
                 : <div className="gps-val muted">Sin coordenadas guardadas en esta entrega.</div>}
             <div className="gps-actions">
-              <button className="btn btn-xs btn-outline" disabled={gpsBusy} onClick={() => guardarUbicacion()}>{gpsBusy ? "Buscando GPS..." : f.lat != null ? "↻ Actualizar ubicación" : "📍 Guardar mi ubicación"}</button>
+              <button className="btn btn-xs btn-outline" disabled={gpsBusy} onClick={() => guardarUbicacion()}>{gpsBusy ? "Buscando GPS..." : f.lat != null ? "↻ Actualizar con mi GPS" : "📍 Guardar mi ubicación"}</button>
+              <button className="btn btn-xs btn-outline" onClick={() => setUbicarMapa((v) => !v)}>{ubicarMapa ? "✕ Cerrar mapa" : "🗺 Ubicar en el mapa"}</button>
               {gpsCli && (
                 <a className="btn btn-xs btn-primary" target="_blank" rel="noreferrer" href={navUrl(gpsCli.lat, gpsCli.lng)}>🧭 Navegar</a>
               )}
             </div>
+            {ubicarMapa && (
+              <Suspense fallback={<div className="static-val muted">Cargando mapa...</div>}>
+                <MapaPuntero
+                  inicial={f.lat != null ? { lat: f.lat, lng: f.lng } : gpsCli}
+                  titulo={"Ubicar a " + (f.cliente || "este cliente")}
+                  onGuardar={guardarDesdeMapa}
+                  onCancelar={() => setUbicarMapa(false)}
+                />
+              </Suspense>
+            )}
             <label className="check-row"><input type="checkbox" checked={gpsAuto} onChange={(e) => toggleGpsAuto(e.target.checked)} /> Guardar la ubicación automáticamente al confirmar la entrega</label>
           </div>
         </div>

@@ -492,3 +492,23 @@ label{font-size:12px;font-weight:600;color:var(--muted);display:block;margin-bot
   .chat-pop{padding:0;}
   .chat-box{border-radius:0;max-height:none;}
 }
+
+/* ---------- Mapa con puntero para ubicar al cliente (v1.23) ---------- */
+.mp-box{margin-top:8px;background:#fff;border:1px solid #cdd8f5;border-radius:14px;padding:10px;}
+.mp-titulo{font-weight:700;font-size:13px;color:var(--green-dark);margin-bottom:2px;}
+.mp-ayuda{font-size:12px;color:var(--muted);margin-bottom:6px;}
+.mp-mapa{border-radius:12px;border:1px solid #d6e2fc;touch-action:none;}
+.mp-coords{font-size:12.5px;margin:6px 0 2px;color:#15803d;}
+.mp-aviso{font-size:12px;color:#8a5a00;background:#fff7e6;border-radius:8px;padding:4px 8px;margin:4px 0;}
+.mp-acciones{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;}
+.mp-box.grande{position:fixed;inset:0;z-index:3000;border-radius:0;margin:0;display:flex;flex-direction:column;padding:10px 10px calc(10px + env(safe-area-inset-bottom));}
+.mp-box.grande .mp-mapa{flex:1;min-height:0;height:auto;border-radius:10px;}
+.mp-pin-wrap{background:none;border:none;}
+.mp-pin{position:relative;width:34px;height:40px;filter:drop-shadow(0 3px 3px rgba(0,0,0,.35));}
+.mp-pin::before{content:"";position:absolute;left:3px;top:0;width:28px;height:28px;background:#e11d48;border:3px solid #fff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);transform-origin:center;box-sizing:border-box;}
+.mp-pin span{position:absolute;left:12px;top:9px;width:10px;height:10px;background:#fff;border-radius:50%;}
+.mp-pin::after{content:"";position:absolute;left:13px;top:33px;width:8px;height:4px;background:rgba(0,0,0,.25);border-radius:50%;}
+.mapas-ubicar{border-left:6px solid #e11d48;}
+.mapas-sin-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}
+.mapas-res-acc{display:flex;gap:4px;align-items:center;flex:none;}
+div.mapas-res-item{cursor:default;}

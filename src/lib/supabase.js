@@ -70,6 +70,9 @@ export const auxApi = {
   rutas: (usuario, pin) => rpc("aux_rutas", { p_usuario: usuario, p_pin: pin }),
   historial: (usuario, pin) => rpc("aux_historial", { p_usuario: usuario, p_pin: pin, p_limit: 120 }),
   clientesGps: (usuario, pin) => rpc("aux_clientes_gps", { p_usuario: usuario, p_pin: pin }),
+  guardarGpsCliente: (usuario, pin, g) => rpc("aux_guardar_gps_cliente", {
+    p_usuario: usuario, p_pin: pin, p_nombre: g.nombre, p_lat: g.lat, p_lng: g.lng, p_direccion: g.direccion || null
+  }),
   productos: (usuario, pin) => rpc("aux_productos", { p_usuario: usuario, p_pin: pin }),
   chatContactos: (usuario, pin) => rpc("aux_chat_contactos", { p_usuario: usuario, p_pin: pin }),
   chatMensajes: (usuario, pin, desde) => rpc("aux_chat_mensajes", { p_usuario: usuario, p_pin: pin, p_desde: desde || 0 }),

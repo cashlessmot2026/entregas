@@ -883,6 +883,24 @@ begin
   ), '[]'::jsonb);
 end $$;
 
+-- El auxiliar ubica a un cliente moviendo el puntero en el mapa (factura o pestaña Mapas)
+create or replace function public.aux_guardar_gps_cliente(p_usuario text, p_pin text, p_nombre text,
+  p_lat double precision, p_lng double precision, p_direccion text default null) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare v_n text := public.norm_txt(p_nombre);
+begin
+  perform public._check_aux(p_usuario, p_pin);
+  if coalesce(v_n, '') = '' then raise exception 'Falta el nombre del cliente'; end if;
+  if p_lat is null or p_lng is null or p_lat not between -90 and 90 or p_lng not between -180 and 180 then
+    raise exception 'Coordenadas no válidas';
+  end if;
+  insert into public.clientes_gps (nombre_norm, nombre, lat, lng, direccion, updated_at)
+  values (v_n, trim(p_nombre), p_lat, p_lng, nullif(trim(coalesce(p_direccion, '')), ''), now())
+  on conflict (nombre_norm) do update set lat = excluded.lat, lng = excluded.lng, nombre = excluded.nombre,
+    direccion = coalesce(excluded.direccion, public.clientes_gps.direccion), updated_at = now();
+  return jsonb_build_object('ok', true, 'nombre', trim(p_nombre), 'nombre_norm', v_n, 'lat', p_lat, 'lng', p_lng);
+end $$;
+
 -- =====================================================================
 --  PRODUCTOS
 -- =====================================================================
@@ -1184,6 +1202,7 @@ grant execute on function
   public.admin_ruta_fotos(text, uuid),
   public.admin_clientes_gps(text),
   public.aux_clientes_gps(text, text),
+  public.aux_guardar_gps_cliente(text, text, text, double precision, double precision, text),
   public.admin_productos(text),
   public.admin_guardar_producto(text, text, text, text, numeric, text),
   public.admin_eliminar_producto(text, text),

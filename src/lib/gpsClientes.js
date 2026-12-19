@@ -18,11 +18,69 @@ let enCurso = null;
 const subs = new Set();
 const avisar = () => subs.forEach((fn) => fn(lista));
 
+/* Ubicaciones puestas a mano con el puntero del mapa que aún no se han subido (sin internet o error) */
+const KEY_PEND = "rl_clientes_gps_pend";
+const leerPend = () => { try { const v = JSON.parse(localStorage.getItem(KEY_PEND) || "null"); return Array.isArray(v) ? v : []; } catch { return []; } };
+const escribirPend = (l) => { try { localStorage.setItem(KEY_PEND, JSON.stringify(l)); } catch { /* sin espacio */ } };
+
+/* Pone (o reemplaza) la ubicación de un cliente en la lista del equipo */
+function aplicarLocal(g) {
+  const k = g.nombre_norm || normNombre(g.nombre);
+  const nuevo = { nombre: g.nombre, nombre_norm: k, lat: g.lat, lng: g.lng, direccion: g.direccion || "", updated_at: new Date().toISOString() };
+  const i = lista.findIndex((p) => (p.nombre_norm || normNombre(p.nombre)) === k);
+  lista = i >= 0 ? lista.map((p, j) => (j === i ? { ...p, ...nuevo, direccion: nuevo.direccion || p.direccion } : p)) : [...lista, nuevo];
+  try { localStorage.setItem(KEY, JSON.stringify(lista)); } catch { /* sin espacio */ }
+  avisar();
+}
+
+let subiendo = null;
+async function subirPendientes(usuario, pin) {
+  if (subiendo) return subiendo;
+  subiendo = (async () => {
+    const pend = leerPend();
+    if (!pend.length || !navigator.onLine) return pend.length;
+    const resto = [];
+    for (const g of pend) {
+      try { await auxApi.guardarGpsCliente(usuario, pin, g); }
+      catch (e) { console.warn("GPS de cliente sin subir:", e); resto.push(g); }
+    }
+    // pudo entrar otra mientras se subía
+    const nuevas = leerPend().filter((g) => !pend.some((x) => x.nombre_norm === g.nombre_norm && x.t === g.t));
+    escribirPend([...resto.filter((g) => !nuevas.some((x) => x.nombre_norm === g.nombre_norm)), ...nuevas]);
+    return resto.length + nuevas.length;
+  })().finally(() => { subiendo = null; });
+  return subiendo;
+}
+
+/* Guarda la ubicación de un cliente puesta con el puntero del mapa.
+   Se ve de inmediato en el equipo; si no hay internet queda en cola y se sube después.
+   g = { nombre, lat, lng, direccion? }. Devuelve { ok, queued, error? } */
+export async function guardarGpsCliente(session, g) {
+  const nombre = String(g.nombre || "").trim();
+  if (!nombre) throw new Error("Falta el nombre del cliente");
+  const item = { nombre, nombre_norm: normNombre(nombre), lat: Number(g.lat), lng: Number(g.lng), direccion: g.direccion || "", t: Date.now() };
+  aplicarLocal(item);
+  escribirPend([...leerPend().filter((x) => x.nombre_norm !== item.nombre_norm), item]);
+  if (!session || !session.usuario || !navigator.onLine) return { ok: false, queued: true };
+  try {
+    const quedan = await subirPendientes(session.usuario, session.pin);
+    const sigue = leerPend().some((x) => x.nombre_norm === item.nombre_norm);
+    return sigue ? { ok: false, queued: true, error: quedan ? "no se pudo subir" : "" } : { ok: true, queued: false };
+  } catch (e) { return { ok: false, queued: true, error: e.message }; }
+}
+
 async function traer(usuario, pin) {
   if (enCurso) return enCurso;
-  enCurso = auxApi.clientesGps(usuario, pin)
+  enCurso = subirPendientes(usuario, pin).catch(() => 0)
+    .then(() => auxApi.clientesGps(usuario, pin))
     .then((l) => {
       lista = (Array.isArray(l) ? l : []).filter((p) => p.lat != null && p.lng != null);
+      // lo que sigue sin subir manda sobre lo del servidor
+      leerPend().forEach((g) => {
+        const i = lista.findIndex((p) => (p.nombre_norm || normNombre(p.nombre)) === g.nombre_norm);
+        const n = { nombre: g.nombre, nombre_norm: g.nombre_norm, lat: g.lat, lng: g.lng, direccion: g.direccion };
+        if (i >= 0) lista[i] = { ...lista[i], ...n }; else lista.push(n);
+      });
       cargadoAt = Date.now();
       try { localStorage.setItem(KEY, JSON.stringify(lista)); } catch { /* sin espacio */ }
       avisar();
@@ -56,8 +114,11 @@ export function useClientesGps(session) {
   useEffect(() => {
     subs.add(setL);
     // se refresca si nunca se trajo en esta sesión o tiene más de 2 minutos
-    if (Date.now() - cargadoAt > 120000) recargar();
-    return () => { subs.delete(setL); };
+    if (Date.now() - cargadoAt > 120000 || leerPend().length) recargar();
+    // al volver el internet se suben las ubicaciones que quedaron en cola
+    const onOnline = () => { if (leerPend().length) recargar(); };
+    window.addEventListener("online", onOnline);
+    return () => { subs.delete(setL); window.removeEventListener("online", onOnline); };
   }, [recargar]);
 
   const indice = useMemo(() => {
