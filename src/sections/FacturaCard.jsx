@@ -7,7 +7,6 @@ import { CAUSALES, CONCEPTOS_DESCUENTO, ESTADOS_ENTREGA, FORMAS_PAGO, FORMA_MIXT
 import { exportFactura } from "../lib/exporters.js";
 import CommitInput from "../components/CommitInput.jsx";
 import Autocomplete, { opcionesProductos, opcionesClientes, buscarProducto } from "../components/Autocomplete.jsx";
-import SignatureModal from "../components/SignatureModal.jsx";
 import ScannerModal from "../components/ScannerModal.jsx";
 import { useClientesGps, gpsDeCliente, guardarGpsCliente } from "../lib/gpsClientes.js";
 
@@ -111,7 +110,6 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
   const toast = useToast();
   const gpsSrv = useClientesGps(state.session);
   const gpsCli = gpsDeCliente([f.cliente, f.razonSocial], [f], gpsSrv);
-  const [firmaOpen, setFirmaOpen] = useState(false);
   const [nuevoVendedor, setNuevoVendedor] = useState(null);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [ubicarMapa, setUbicarMapa] = useState(false);
@@ -152,8 +150,6 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
     upd({ vendedor: v });
   };
 
-  const requiereFirma = esDevolucion || f.obsequio;
-
   const toggleGpsAuto = (v) => { setGpsAuto(v); localStorage.setItem("rl_gps_auto", v ? "1" : "0"); };
 
   const guardarUbicacion = async (silencioso = false) => {
@@ -189,10 +185,6 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
     }
     if (esDevolucion && !f.causal) { toast("Selecciona la causal de la devolución", "error"); return; }
     if (isMixta && Math.abs(mixtoDiff) >= 1) { toast("La suma de transferencia + efectivo no coincide con el saldo a pagar", "error"); return; }
-    if (requiereFirma && !f.firma) {
-      toast(f.obsequio && !esDevolucion ? "El cliente debe firmar la entrega de combos/obsequios antes de confirmar" : "El cliente debe firmar la devolución antes de confirmar", "error");
-      return;
-    }
     const patch = { confirmada: true, entregadaAt: new Date().toISOString() };
     // GPS opcional: se guarda la ubicación del cliente al marcar la entrega
     if (gpsAuto && f.lat == null) {
@@ -466,17 +458,10 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
           <div className="field-row">
             <label className="check-row obsequio-row">
               <input type="checkbox" checked={!!f.obsequio} onChange={(e) => upd({ obsequio: e.target.checked })} />
-              🎁 Esta entrega incluye combos u obsequios (el cliente debe firmar)
+              🎁 Esta entrega incluye combos u obsequios
             </label>
             {f.obsequio && <CommitInput value={f.obsequioDetalle} onCommit={(v) => upd({ obsequioDetalle: v })} placeholder="Detalle del combo / obsequio entregado" />}
           </div>
-          {requiereFirma && (
-            <div className="field-row">
-              <label>Firma digital del cliente {esDevolucion ? "(devolución)" : "(combos / obsequios)"} *</label>
-              {f.firma ? <img className="firma-preview" src={f.firma} alt="firma" /> : <div className="static-val muted">Sin firma</div>}
-              <button className="btn btn-sm btn-outline" onClick={() => setFirmaOpen(true)}>✍ Firmar</button>
-            </div>
-          )}
           <div className="field-row">
             <label>Observaciones</label>
             <CommitInput value={f.observaciones} onCommit={(v) => upd({ observaciones: v })} placeholder="Opcional" />
@@ -495,7 +480,6 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
         <button className="btn btn-sm btn-primary" onClick={confirmar}>{f.confirmada ? "✔ Entrega confirmada" : "Confirmar entrega"}</button>
       </div>
 
-      <SignatureModal open={firmaOpen} onClose={() => setFirmaOpen(false)} onSave={(firma) => upd({ firma })} />
     </div>
   );
 }

@@ -95,18 +95,17 @@ export default function Devolucion() {
         </p>
         <table className="doc-tbl">
           <thead><tr>
-            <th>Fecha</th><th>Placa</th><th>Cliente</th><th>Factura</th><th>Asesor</th><th>Causal</th><th>Cód. Producto</th><th>Descripción</th><th>Cant.</th><th>Valor</th><th>Firma</th><th className="no-print"></th>
+            <th>Fecha</th><th>Placa</th><th>Cliente</th><th>Factura</th><th>Asesor</th><th>Causal</th><th>Cód. Producto</th><th>Descripción</th><th>Cant.</th><th>Valor</th><th className="no-print"></th>
           </tr></thead>
           <tbody>
             {!devoluciones.length ? (
-              <tr><td colSpan={12} className="empty-row">Aún no se han registrado devoluciones en esta ruta.</td></tr>
+              <tr><td colSpan={11} className="empty-row">Aún no se han registrado devoluciones en esta ruta.</td></tr>
             ) : devoluciones.map((d) => (
               <tr key={d.id}>
                 <td>{d.fecha}</td><td>{d.placa}</td><td>{d.cliente}</td><td>{d.factura}</td><td>{d.asesor}</td>
                 <td>{d.causal}</td>
                 <td><input className="inp inp-codigo" value={d.codigoProducto || ""} placeholder="Código" title="Código del producto (editable)"
                   onChange={(e) => actions.updateDevolucion(d.id, { codigoProducto: e.target.value })} /></td><td>{d.descripcion}</td><td>{d.cantidad}</td><td>{money(d.valor)}</td>
-                <td>{d.firma ? <span className="badge badge-ok">✔ Firmado</span> : <span className="badge badge-danger">Sin firma</span>}</td>
                 <td className="no-print">
                   <button className="btn btn-xs btn-danger" title="Eliminar" onClick={() => {
                     const msg = d.tipo === "total" ? "Esto quitará la Dev Total y la factura volverá a estado OK. ¿Continuar?" : "¿Eliminar esta devolución?";
@@ -116,7 +115,7 @@ export default function Devolucion() {
               </tr>
             ))}
             {devoluciones.length > 0 && (
-              <tr className="cuadre-sum"><td colSpan={9}>Total devuelto</td><td colSpan={3}>{money(total)}</td></tr>
+              <tr className="cuadre-sum"><td colSpan={9}>Total devuelto</td><td colSpan={2}>{money(total)}</td></tr>
             )}
           </tbody>
         </table>
