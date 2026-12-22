@@ -142,7 +142,7 @@ export default function AdminAuxiliarDetalle({ pass, aux, onBack, toast }) {
                           <h4 style={{ margin: "10px 0 4px" }}>🧾 Facturas fuera de picking (registro, no suman al cuadre)</h4>
                           <table className="tbl"><thead><tr><th>Factura</th><th>Cliente</th><th>Vendedor</th><th>Tipo de pago</th><th>Estado</th><th>Valor</th><th>Observaciones</th></tr></thead>
                             <tbody>{splitReenvios(r.reenvios).fuera.map((z, i) => { const n = normFuera(z); return <tr key={i}><td>{n.numero}</td><td>{n.cliente}</td><td>{n.vendedor}</td>
-                              <td>{n.formaPago}{n.mixtoTransferencia || n.mixtoEfectivo ? " (Transf. " + fmtMoney(n.mixtoTransferencia) + " / Efectivo " + fmtMoney(n.mixtoEfectivo) + ")" : ""}</td><td>{n.estado}</td><td>{fmtMoney(n.valor)}</td><td>{n.observaciones}</td></tr>; })}</tbody></table>
+                              <td>{n.formaPago}{n.mixtoTransferencia || n.mixtoEfectivo ? " (Transf. " + fmtMoney(n.mixtoTransferencia) + " / Efectivo " + fmtMoney(n.mixtoEfectivo) + ")" : ""}</td><td>{n.estado}{n.valorDevuelto ? " (devuelto " + fmtMoney(n.valorDevuelto) + ")" : ""}</td><td>{fmtMoney(n.valor)}</td><td>{n.observaciones}</td></tr>; })}</tbody></table>
                         </>
                       )}
                       {splitReenvios(r.reenvios).reenvios.length > 0 && (

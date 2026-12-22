@@ -6,8 +6,8 @@ import { facturaValor, facturaTotalDescuentos, facturaDevParcialValor, facturaSa
 import { CAUSALES, CONCEPTOS_DESCUENTO, ESTADOS_ENTREGA, FORMAS_PAGO, FORMA_MIXTA } from "../lib/constants.js";
 import { exportFactura } from "../lib/exporters.js";
 import CommitInput from "../components/CommitInput.jsx";
-import Autocomplete, { opcionesProductos, opcionesClientes, buscarProducto } from "../components/Autocomplete.jsx";
-import ScannerModal from "../components/ScannerModal.jsx";
+import Autocomplete, { opcionesClientes } from "../components/Autocomplete.jsx";
+import ProductosDevueltos from "../components/ProductosDevueltos.jsx";
 import { useClientesGps, gpsDeCliente, guardarGpsCliente } from "../lib/gpsClientes.js";
 
 // el mapa con puntero (Leaflet) se carga solo cuando se abre
@@ -152,16 +152,14 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
 
   const toggleGpsAuto = (v) => { setGpsAuto(v); localStorage.setItem("rl_gps_auto", v ? "1" : "0"); };
 
-  const guardarUbicacion = async (silencioso = false) => {
+  const guardarUbicacion = async () => {
     setGpsBusy(true);
     try {
       const p = await getPosition();
       upd({ lat: p.lat, lng: p.lng });
-      if (!silencioso) toast("Ubicación guardada (±" + p.precision + " m)", "success");
-      return p;
+      toast("Ubicación guardada (±" + p.precision + " m)", "success");
     } catch (e) {
-      if (!silencioso) toast(e.message, "error");
-      return null;
+      toast(e.message, "error");
     } finally { setGpsBusy(false); }
   };
 
@@ -177,7 +175,7 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
     toast(r.ok ? "Ubicación del cliente guardada" : "Ubicación guardada en el equipo; se subirá al servidor cuando haya internet", r.ok ? "success" : "info");
   };
 
-  const confirmar = async () => {
+  const confirmar = () => {
     if (!f.cliente.trim()) { setVerDatos(true); toast("Escribe el nombre del cliente antes de confirmar (en «Datos del cliente»)", "error"); return; }
     if (!valor) { toast("Digita el valor de la factura antes de confirmar", "error"); return; }
     if (!f.formaPago && f.estado !== "Dev Total" && f.estado !== "Reenvío" && saldo > 0) {
@@ -185,15 +183,11 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
     }
     if (esDevolucion && !f.causal) { toast("Selecciona la causal de la devolución", "error"); return; }
     if (isMixta && Math.abs(mixtoDiff) >= 1) { toast("La suma de transferencia + efectivo no coincide con el saldo a pagar", "error"); return; }
-    const patch = { confirmada: true, entregadaAt: new Date().toISOString() };
-    // GPS opcional: se guarda la ubicación del cliente al marcar la entrega
-    if (gpsAuto && f.lat == null) {
-      const p = await guardarUbicacion(true);
-      if (p) { patch.lat = p.lat; patch.lng = p.lng; }
-    }
-    upd(patch);
+    upd({ confirmada: true, entregadaAt: new Date().toISOString() });
     onCollapse(f.id);
     toast("Entrega de factura #" + f.numero + " confirmada", "success");
+    // GPS opcional: se toma en segundo plano para no hacer esperar al auxiliar (la señal puede tardar hasta 10 s)
+    if (gpsAuto && f.lat == null) getPosition().then((p) => actions.fijarGpsEntrega(f.id, p)).catch(() => {});
   };
 
   const exportar = async (kind) => {
@@ -494,48 +488,17 @@ function ClienteInput({ value, onCommit }) {
   return <Autocomplete value={v} onChange={setV} onCommit={commit} options={opciones} max={30} placeholder="Escribe o elige un cliente registrado" />;
 }
 
-/* Devolución parcial: producto (opcional, de la base de productos), cantidad y valor devuelto (manual) */
+/* Devolución parcial de una factura de la ruta: cada producto queda en el formato de devolución */
 function DevParcialPanel({ f, onFaltaDato }) {
   const { state, actions } = useStore();
   const toast = useToast();
-  const [prod, setProd] = useState("");
-  const [sel, setSel] = useState(null); // producto elegido de la lista (queda fijo hasta tocar "Cambiar")
-  const [cant, setCant] = useState("");
-  const [valor, setValor] = useState("");
-  const [scanOpen, setScanOpen] = useState(false);
-  const opciones = useMemo(() => opcionesProductos(state.productos), [state.productos]);
   const devs = state.devoluciones.filter((d) => d.facturaId === f.id && d.tipo === "parcial");
   const total = devs.reduce((s, d) => s + num(d.valor), 0);
 
-  const term = prod.trim();
-  const match = sel || buscarProducto(state.productos, prod);
-
-  const elegir = (p) => {
-    setSel(p);
-    setProd("");
-    if (p && num(cant)) setValor(String(p.valorUnitario * num(cant)));
-  };
-  const onProd = (v) => {
-    setProd(v);
-    const p = buscarProducto(state.productos, v);
-    if (p && cant) setValor(String(p.valorUnitario * num(cant)));
-  };
-  const onCode = (code) => {
-    const p = buscarProducto(state.productos, code);
-    if (p) elegir(p); else onProd(code);
-  };
-  const onCant = (v) => {
-    setCant(v);
-    if (match) setValor(String(match.valorUnitario * num(v)));
-  };
-
-  const registrar = () => {
-    if (!(match || term) || !num(cant)) { toast("Indica producto y cantidad a devolver", "error"); return; }
-    if (!num(valor)) { toast("Digita el valor de la devolución", "error"); return; }
-    if (!f.causal) { toast("Selecciona la causal de la devolución antes de continuar", "error"); return; }
-    if (!f.vendedor) { if (onFaltaDato) onFaltaDato(); toast("Selecciona el vendedor (en «Datos del cliente») antes de continuar", "error"); return; }
-    if (total + num(valor) > facturaValor(f)) { toast("El valor devuelto supera el valor de la factura", "error"); return; }
-    const nombre = match ? match.nombre : term;
+  const agregar = (p) => {
+    if (!f.causal) { toast("Selecciona la causal de la devolución antes de continuar", "error"); return false; }
+    if (!f.vendedor) { if (onFaltaDato) onFaltaDato(); toast("Selecciona el vendedor (en «Datos del cliente») antes de continuar", "error"); return false; }
+    if (total + p.valor > facturaValor(f)) { toast("El valor devuelto supera el valor de la factura", "error"); return false; }
     actions.addDevolucion({
       tipo: "parcial",
       facturaId: f.id,
@@ -545,55 +508,20 @@ function DevParcialPanel({ f, onFaltaDato }) {
       factura: f.numero,
       asesor: f.vendedor,
       causal: f.causal,
-      codigoProducto: match ? match.codigo : "",
-      descripcion: nombre,
-      cantidad: num(cant),
-      valor: num(valor),
+      codigoProducto: p.codigo,
+      descripcion: p.nombre,
+      cantidad: p.cantidad,
+      valor: p.valor,
       firma: f.firma || null
     });
-    setProd(""); setSel(null); setCant(""); setValor("");
-    toast("Devolución registrada: " + num(cant) + " x " + nombre, "success");
+    return true;
   };
 
   return (
-    <div className="dev-panel">
-      <div className="dev-panel-title">Registrar devolución parcial</div>
-      <div className="dev-panel-row">
-        {sel ? (
-          <div className="ac-sel">
-            <span>✔ <b>{sel.nombre}</b> — {money(sel.valorUnitario)} c/u</span>
-            <button type="button" className="btn btn-xs btn-outline" onClick={() => setSel(null)}>✕ Cambiar</button>
-          </div>
-        ) : (
-          <Autocomplete value={prod} onChange={onProd} onPick={(o) => elegir(o.producto)} options={opciones} placeholder="Producto devuelto (buscar o escanear)..." />
-        )}
-        <button className="btn btn-sm btn-outline" onClick={() => setScanOpen(true)}>📷 Escanear</button>
-        <input className="inp sm" type="number" min="1" inputMode="numeric" value={cant} onChange={(e) => onCant(e.target.value)} placeholder="Cantidad" style={{ maxWidth: 110 }} />
-        <input className="inp sm" type="number" min="0" inputMode="numeric" value={valor} onChange={(e) => setValor(e.target.value)} placeholder="Valor devuelto $" style={{ maxWidth: 150 }} />
-        <button className="btn btn-sm btn-primary" onClick={registrar}>Registrar devolución</button>
-      </div>
-      {!sel && term && (
-        <div className="dev-prod-preview">
-          {match
-            ? <span className="badge badge-ok">✔ {match.nombre} — {money(match.valorUnitario)} c/u</span>
-            : <span className="badge badge-warn">Producto no registrado en la base de datos (se guardará con el nombre escrito)</span>}
-        </div>
-      )}
-      {devs.length > 0 && (
-        <table className="doc-tbl" style={{ marginTop: 10 }}>
-          <thead><tr><th>Producto</th><th>Cant.</th><th>Valor</th><th></th></tr></thead>
-          <tbody>
-            {devs.map((d) => (
-              <tr key={d.id}>
-                <td>{d.descripcion}</td><td>{d.cantidad}</td><td>{money(d.valor)}</td>
-                <td><button className="btn btn-xs btn-danger" onClick={() => actions.deleteDevolucion(d.id)}>✕</button></td>
-              </tr>
-            ))}
-            <tr className="cuadre-sum"><td colSpan={2}>Total devuelto</td><td colSpan={2}>{money(total)}</td></tr>
-          </tbody>
-        </table>
-      )}
-      <ScannerModal open={scanOpen} onClose={() => setScanOpen(false)} onCode={onCode} />
-    </div>
+    <ProductosDevueltos
+      items={devs.map((d) => ({ id: d.id, nombre: d.descripcion, cantidad: d.cantidad, valor: d.valor }))}
+      onAgregar={agregar}
+      onQuitar={actions.deleteDevolucion}
+    />
   );
 }

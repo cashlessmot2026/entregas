@@ -647,11 +647,13 @@ end $$;
 
 -- p_cerrar = true  → guarda todo y marca la ruta cerrada
 -- p_cerrar = false → sincroniza el avance (sin firmas/fotos si vienen null, no se pisan)
+-- p_data.reabrir = true (con p_cerrar = false) → el auxiliar reabrió una ruta terminada: vuelve a 'en_curso'
 create or replace function public.aux_guardar_ruta(p_usuario text, p_pin text, p_data jsonb, p_cerrar boolean default true)
 returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare
   a public.auxiliares; v_ruta uuid; v_r jsonb := p_data->'route'; v_est text;
+  v_reabrir boolean := coalesce((p_data->>'reabrir')::boolean, false) and not coalesce(p_cerrar, true);
 begin
   a := public._check_aux(p_usuario, p_pin);
   v_ruta := nullif(p_data->>'ruta_id', '')::uuid;
@@ -671,8 +673,8 @@ begin
   on conflict (id) do update set
     placa                = coalesce(nullif(v_r->>'placa', ''), public.rutas.placa),
     auxiliar_id          = coalesce(public.rutas.auxiliar_id, a.id),
-    estado               = case when public.rutas.estado = 'cerrada' or excluded.estado = 'cerrada' then 'cerrada' else excluded.estado end,
-    cerrada_at           = coalesce(public.rutas.cerrada_at, excluded.cerrada_at),
+    estado               = case when v_reabrir then 'en_curso' when public.rutas.estado = 'cerrada' or excluded.estado = 'cerrada' then 'cerrada' else excluded.estado end,
+    cerrada_at           = case when v_reabrir then null else coalesce(public.rutas.cerrada_at, excluded.cerrada_at) end,
     actualizado_at       = now(),
     valor_total_planilla = excluded.valor_total_planilla,
     total_a_legalizar    = excluded.total_a_legalizar,
@@ -740,7 +742,8 @@ begin
   on conflict (nombre_norm) do update set lat = excluded.lat, lng = excluded.lng, nombre = excluded.nombre,
     direccion = coalesce(nullif(excluded.direccion, ''), public.clientes_gps.direccion), updated_at = now();
 
-  return jsonb_build_object('ok', true, 'ruta_id', v_ruta, 'estado', v_est,
+  return jsonb_build_object('ok', true, 'ruta_id', v_ruta, 'reabierta', v_reabrir,
+                            'estado', (select r.estado from public.rutas r where r.id = v_ruta),
                             'actualizado_at', (select r.actualizado_at from public.rutas r where r.id = v_ruta));
 end $$;
 

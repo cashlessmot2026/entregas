@@ -1,31 +1,42 @@
 import { useMemo, useState } from "react";
-import { useStore, useToast } from "../store.jsx";
-import { money, num, compressImage, fotosPago, empaquetarFotos } from "../lib/utils.js";
-import { ESTADOS_ENTREGA, FORMAS_PAGO, FORMA_MIXTA } from "../lib/constants.js";
+import { useStore, useToast, esDevDeFuera } from "../store.jsx";
+import { uid, money, num, compressImage, fotosPago, empaquetarFotos } from "../lib/utils.js";
+import { CAUSALES, ESTADOS_ENTREGA, FORMAS_PAGO, FORMA_MIXTA } from "../lib/constants.js";
+import Autocomplete from "../components/Autocomplete.jsx";
+import ProductosDevueltos from "../components/ProductosDevueltos.jsx";
 
-const VACIO = { numero: "", cliente: "", vendedor: "", valor: "", formaPago: "", estado: "OK", observaciones: "", mixtoTransferencia: "", mixtoEfectivo: "", comprobante: null };
+const VACIO = { numero: "", cliente: "", vendedor: "", valor: "", formaPago: "", estado: "OK", causal: "", observaciones: "", mixtoTransferencia: "", mixtoEfectivo: "", comprobante: null };
 
 /* Facturas fuera de picking: mismo formulario que los reenvíos, más el comprobante (imagen de la galería)
-   cuando el pago es Transferencia o Mixta. Son solo un registro: NO suman al cuadre; salen en la casilla NOTA del PDF del cuadre. */
+   cuando el pago es Transferencia o Mixta y los productos devueltos cuando el estado es Dev Parcial (esos productos
+   salen en el formato de devolución). Son solo un registro: NO suman al cuadre; salen en la casilla NOTA del PDF del cuadre. */
 export default function FueraPicking() {
   const { state, actions } = useStore();
   const toast = useToast();
   const [f, setF] = useState(VACIO);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
-  const [otroCliente, setOtroCliente] = useState(false);
+  const [productos, setProductos] = useState([]); // devueltos (solo Dev Parcial)
   const lista = state.fueraPicking || [];
 
+  // clientes de la ruta y registrados; también se encuentran por la razón social
   const clientes = useMemo(() => {
     const m = new Map();
-    [...state.facturas.map((x) => x.cliente), ...state.clientes.map((c) => c.nombre)].forEach((n) => {
-      const v = (n || "").trim();
-      if (v && !m.has(v.toUpperCase())) m.set(v.toUpperCase(), v);
-    });
-    return [...m.values()].sort((a, b) => a.localeCompare(b, "es"));
+    const poner = (nombre, razon) => {
+      const v = (nombre || "").trim(), k = v.toUpperCase();
+      if (!v) return;
+      if (!m.has(k)) m.set(k, { key: k, label: v, hint: "", search: "" });
+      if (razon && razon.trim().toUpperCase() !== k) { m.get(k).hint = razon; m.get(k).search = razon; }
+    };
+    state.facturas.forEach((x) => poner(x.cliente, x.razonSocial));
+    state.clientes.forEach((c) => poner(c.nombre));
+    return [...m.values()].sort((a, b) => a.label.localeCompare(b.label, "es"));
   }, [state.facturas, state.clientes]);
   const total = lista.reduce((s, r) => s + num(r.valor), 0);
 
   const esMixta = f.formaPago === FORMA_MIXTA;
+  const esDevParcial = f.estado === "Dev Parcial";
+  const devuelto = esDevParcial ? productos.reduce((s, p) => s + p.valor, 0) : 0;
+  const saldo = num(f.valor) - devuelto;
   const pideImagen = esMixta || f.formaPago === "Transferencia";
   const fotos = fotosPago(f.comprobante);
 
@@ -41,41 +52,46 @@ export default function FueraPicking() {
   };
   const quitarFoto = (i) => setF((x) => ({ ...x, comprobante: empaquetarFotos(fotosPago(x.comprobante).filter((_, j) => j !== i)) }));
 
+  const agregarProducto = (p) => {
+    if (!num(f.valor)) { toast("Ingresa primero el valor total de la factura", "error"); return false; }
+    if (devuelto + p.valor > num(f.valor)) { toast("El valor devuelto supera el valor de la factura", "error"); return false; }
+    setProductos((l) => [...l, { ...p, id: uid("pd") }]);
+    return true;
+  };
+
   const agregar = () => {
     if (!f.numero.trim() || !f.cliente.trim()) { toast("Ingresa el número de factura y el nombre del cliente", "error"); return; }
     if (!num(f.valor)) { toast("Ingresa el valor total de la factura", "error"); return; }
-    if (esMixta && Math.abs(num(f.valor) - num(f.mixtoTransferencia) - num(f.mixtoEfectivo)) >= 1) {
-      toast("Transferencia + efectivo debe sumar el valor total de la factura", "error"); return;
+    if (esDevParcial) {
+      const n = f.numero.trim();
+      if (state.facturas.some((x) => String(x.numero) === n)) { toast("La factura #" + n + " ya está en tu ruta: registra la devolución en la pestaña Facturas", "error"); return; }
+      if (lista.some((x) => String(x.numero) === n && x.estado === "Dev Parcial")) { toast("La factura #" + n + " ya está registrada con devolución parcial", "error"); return; }
+      if (!f.causal) { toast("Selecciona la causal de la devolución", "error"); return; }
+      if (!f.vendedor) { toast("Selecciona el vendedor", "error"); return; }
+      if (!productos.length) { toast("Registra al menos un producto devuelto (toca «Registrar devolución»)", "error"); return; }
+      if (saldo < 0) { toast("El valor devuelto supera el valor de la factura", "error"); return; }
+    }
+    if (esMixta && Math.abs(saldo - num(f.mixtoTransferencia) - num(f.mixtoEfectivo)) >= 1) {
+      toast("Transferencia + efectivo debe sumar " + money(saldo) + (devuelto ? " (valor de la factura menos lo devuelto)" : ""), "error"); return;
     }
     actions.addFuera({
       numero: f.numero.trim(), cliente: f.cliente.trim(), vendedor: f.vendedor, valor: num(f.valor), formaPago: f.formaPago, estado: f.estado,
-      observaciones: f.observaciones.trim(),
+      observaciones: f.observaciones.trim(), causal: esDevParcial ? f.causal : "", valorDevuelto: devuelto,
       mixtoTransferencia: esMixta ? num(f.mixtoTransferencia) : 0, mixtoEfectivo: esMixta ? num(f.mixtoEfectivo) : 0,
       comprobante: pideImagen ? f.comprobante : null
-    });
-    setF(VACIO); setOtroCliente(false);
+    }, esDevParcial ? productos : []);
+    setF(VACIO); setProductos([]);
     toast("Factura fuera de picking agregada", "success");
   };
 
   return (
     <div className="panel">
       <h2>🧾 Facturas fuera de picking</h2>
-      <p className="hint">Se registran como los reenvíos, pero <b>no se suman</b> al cuadre: solo se relacionan en la casilla NOTA del PDF del cuadre (factura, tipo de pago, estado y valor). Si el pago es transferencia o mixta puedes subir el comprobante desde la galería.</p>
+      <p className="hint">Se registran como los reenvíos, pero <b>no se suman</b> al cuadre: solo se relacionan en la casilla NOTA del PDF del cuadre (factura, tipo de pago, estado y valor). Si el pago es transferencia o mixta puedes subir el comprobante desde la galería. Si el estado es <b>Dev Parcial</b>, registra los productos devueltos: salen en el formato de la pestaña Devolución.</p>
       <div className="grid grid-3">
         <div className="field-row"><label>Número de factura *</label><input className="inp" value={f.numero} onChange={set("numero")} /></div>
-        <div className="field-row"><label>Nombre del cliente * <span className="muted">(elige uno o escribe otro)</span></label>
-          {otroCliente ? (
-            <div className="inline-add">
-              <input className="inp" autoFocus value={f.cliente} onChange={set("cliente")} placeholder="Escribe el nombre del cliente" />
-              <button type="button" className="btn btn-sm btn-outline" title="Volver a la lista" onClick={() => { setOtroCliente(false); setF((x) => ({ ...x, cliente: "" })); }}>▾ Lista</button>
-            </div>
-          ) : (
-            <select className="inp" value={f.cliente} onChange={(e) => { if (e.target.value === "__otro__") { setOtroCliente(true); setF((x) => ({ ...x, cliente: "" })); } else set("cliente")(e); }}>
-              <option value="">Seleccionar cliente...</option>
-              {clientes.map((c) => <option key={c} value={c}>{c}</option>)}
-              <option value="__otro__">➕ Otro cliente (escribir manualmente)...</option>
-            </select>
-          )}
+        <div className="field-row"><label>Nombre del cliente * <span className="muted">(busca y elige uno, o escribe otro)</span></label>
+          <Autocomplete value={f.cliente} onChange={(v) => setF((x) => ({ ...x, cliente: v }))} options={clientes} placeholder="🔍 Buscar cliente por nombre o razón social..." />
         </div>
         <div className="field-row"><label>Vendedor</label>
           <select className="inp" value={f.vendedor} onChange={set("vendedor")}>
@@ -95,7 +111,22 @@ export default function FueraPicking() {
             {ESTADOS_ENTREGA.map((e) => <option key={e} value={e}>{e}</option>)}
           </select>
         </div>
+        {esDevParcial && (
+          <div className="field-row"><label>Causal *</label>
+            <select className="inp" value={f.causal} onChange={set("causal")}>
+              <option value="">Seleccionar...</option>
+              {CAUSALES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+        )}
       </div>
+
+      {esDevParcial && (
+        <>
+          <ProductosDevueltos className="dev-panel-suelto" items={productos} onAgregar={agregarProducto} onQuitar={(id) => setProductos((l) => l.filter((p) => p.id !== id))} />
+          <div className="field-row highlight"><label>Saldo a pagar (valor de la factura menos lo devuelto)</label><div className="static-val">{money(saldo)}</div></div>
+        </>
+      )}
 
       {esMixta && (
         <div className="grid grid-2">
@@ -134,7 +165,8 @@ export default function FueraPicking() {
               <tr key={r.id}>
                 <td>{r.fecha}</td><td>{r.numero}</td><td>{r.cliente || "-"}</td><td>{r.vendedor || "-"}</td>
                 <td>{r.formaPago || "-"}{num(r.mixtoTransferencia) || num(r.mixtoEfectivo) ? <small className="d-block">Transf. {money(r.mixtoTransferencia)} · Efectivo {money(r.mixtoEfectivo)}</small> : null}</td>
-                <td>{r.estado || "-"}</td><td>{money(r.valor)}</td>
+                <td>{r.estado || "-"}{r.estado === "Dev Parcial" && state.devoluciones.filter((d) => esDevDeFuera(d, r.numero)).map((d) => <small key={d.id} className="d-block">{d.cantidad} x {d.descripcion} · {money(d.valor)}</small>)}</td>
+                <td>{money(r.valor)}{num(r.valorDevuelto) ? <small className="d-block">Devuelto {money(r.valorDevuelto)} · Saldo {money(num(r.valor) - num(r.valorDevuelto))}</small> : null}</td>
                 <td>{fotosPago(r.comprobante).map((src, i) => <a key={i} href={src} target="_blank" rel="noreferrer"><img src={src} alt="" style={{ height: 36, borderRadius: 4, marginRight: 4 }} /></a>)}</td>
                 <td>{r.observaciones || ""}</td>
                 <td><button className="btn btn-xs btn-danger" onClick={() => { if (confirm("¿Eliminar esta factura fuera de picking?")) actions.deleteFuera(r.id); }}>✕</button></td>

@@ -64,6 +64,10 @@ function syncDevTotal(devoluciones, f, route) {
   }];
 }
 
+/* Productos devueltos de una factura fuera de picking (registros del formato de devolución con tipo "fuera") */
+export const esDevDeFuera = (d, numero) => d.tipo === "fuera" && String(d.factura) === String(numero);
+const totalDevFuera = (devoluciones, numero) => devoluciones.filter((d) => esDevDeFuera(d, numero)).reduce((t, d) => t + num(d.valor), 0);
+
 function addVendedorTo(list, name) {
   const v = (name || "").trim().toUpperCase();
   return v && !list.includes(v) ? [...list, v] : list;
@@ -100,7 +104,7 @@ function datosDevTotal(facturas, devoluciones) {
 function devolucionesDeServidor(r, facturas) {
   const porNumero = Object.fromEntries(facturas.map((f) => [String(f.numero), f.id]));
   return (r.devoluciones || []).map((d) => ({
-    id: uid("dev"), tipo: d.tipo || "parcial", facturaId: porNumero[String(d.factura)] || null, fecha: d.fecha || r.fecha,
+    id: uid("dev"), tipo: d.tipo || "parcial", facturaId: d.tipo === "fuera" ? null : porNumero[String(d.factura)] || null, fecha: d.fecha || r.fecha,
     placa: r.placa || "", cliente: d.cliente || "", factura: d.factura || "", asesor: d.asesor || "", causal: d.causal || "",
     codigoProducto: d.codigo_producto || "", descripcion: d.descripcion || "", cantidad: d.cantidad == null ? "" : Number(d.cantidad),
     valor: Number(d.valor) || 0, firma: d.firma || null
@@ -137,7 +141,8 @@ function createActions(set, get) {
     },
 
     /* ---------- ruta asignada por el administrador ---------- */
-    loadAsignada(r) {
+    /* reabrir = la ruta estaba terminada y el auxiliar la abre de nuevo para modificarla */
+    loadAsignada(r, { reabrir = false } = {}) {
       set((s) => {
         let vendedores = s.vendedores;
         let clientes = s.clientes;
@@ -161,8 +166,8 @@ function createActions(set, get) {
             auxUsuario: s.session.usuario,
             conductor: r.conductor || "", placa: r.placa || "", fecha: r.fecha || s.route.fecha,
             planilla: r.planilla || "", rutaId: r.id,
-            terminada: r.estado === "cerrada", terminadaAt: r.estado === "cerrada" ? new Date().toISOString() : "",
-            syncedAt: r.actualizado_at || "", dirty: false
+            terminada: r.estado === "cerrada" && !reabrir, terminadaAt: r.estado === "cerrada" && !reabrir ? new Date().toISOString() : "",
+            syncedAt: r.actualizado_at || "", dirty: reabrir, reabrir
           },
           facturas: facturasFull,
           devoluciones,
@@ -195,7 +200,7 @@ function createActions(set, get) {
           devoluciones,
           reenvios: reenviosDeServidor(r),
           fueraPicking: fueraDeServidor(r),
-          route: { ...s.route, syncedAt: r.actualizado_at || s.route.syncedAt || "", dirty: false, terminada: r.estado === "cerrada" ? true : s.route.terminada }
+          route: { ...s.route, syncedAt: r.actualizado_at || s.route.syncedAt || "", dirty: false, terminada: r.estado === "cerrada" && !s.route.reabrir }
         };
       });
     },
@@ -208,7 +213,11 @@ function createActions(set, get) {
     },
     /* el auxiliar terminó la ruta: queda guardada, pero se puede seguir editando */
     marcarTerminada(rutaId) {
-      set((s) => ({ ...s, route: { ...s.route, rutaId: s.route.rutaId || rutaId, terminada: true, terminadaAt: new Date().toISOString() } }));
+      set((s) => ({ ...s, route: { ...s.route, rutaId: s.route.rutaId || rutaId, terminada: true, terminadaAt: new Date().toISOString(), reabrir: false } }));
+    },
+    /* vuelve a poner en curso una ruta terminada. route.reabrir queda en true hasta que el servidor lo confirme */
+    reabrirRuta() {
+      set((s) => ({ ...s, route: { ...s.route, terminada: false, terminadaAt: "", reabrir: true, dirty: true } }));
     },
     /* agrega las facturas nuevas que el admin haya subido después a la misma ruta */
     mergeAsignada(r) {
@@ -221,7 +230,7 @@ function createActions(set, get) {
         set((s) => ({
           ...s,
           devoluciones: s.devoluciones.map((d) => {
-            const rf = d.tipo !== "manual" && porNumero.get(String(d.factura));
+            const rf = d.tipo !== "manual" && d.tipo !== "fuera" && porNumero.get(String(d.factura));
             if (!rf || !rf.razon_social) return d;
             const sinUnidades = d.tipo === "total" && (d.cantidad === "" || d.cantidad == null);
             return { ...d, cliente: rf.razon_social, ...(sinUnidades ? { cantidad: num(rf.cantidad_inv) || "" } : {}) };
@@ -328,6 +337,12 @@ function createActions(set, get) {
         return { ...s, facturas, devoluciones, clientes, vendedores };
       });
     },
+    /* GPS tomado en segundo plano después de confirmar la entrega (no pisa una ubicación ya puesta) */
+    fijarGpsEntrega(id, { lat, lng }) {
+      set((s) => (s.facturas.some((f) => f.id === id && f.confirmada && f.lat == null)
+        ? { ...s, facturas: s.facturas.map((f) => (f.id === id ? { ...f, lat, lng } : f)) }
+        : s));
+    },
     addDescuento(facId) {
       set((s) => ({
         ...s,
@@ -369,7 +384,12 @@ function createActions(set, get) {
         if (d && d.tipo === "total" && d.facturaId) {
           facturas = facturas.map((f) => (f.id === d.facturaId ? { ...f, estado: "OK", causal: "" } : f));
         }
-        return { ...s, facturas, devoluciones: s.devoluciones.filter((x) => x.id !== id) };
+        const devoluciones = s.devoluciones.filter((x) => x.id !== id);
+        // producto de una factura fuera de picking: se recalcula su valor devuelto
+        const fueraPicking = d && d.tipo === "fuera"
+          ? (s.fueraPicking || []).map((r) => (String(r.numero) === String(d.factura) ? { ...r, valorDevuelto: totalDevFuera(devoluciones, r.numero) } : r))
+          : s.fueraPicking;
+        return { ...s, facturas, devoluciones, fueraPicking };
       });
     },
 
@@ -382,11 +402,27 @@ function createActions(set, get) {
     },
 
     /* ---------- facturas fuera de picking (registro: no suman al cuadre) ---------- */
-    addFuera(datos) {
-      set((s) => ({ ...s, fueraPicking: [...(s.fueraPicking || []), { id: uid("fp"), ...datos, fecha: s.route.fecha }] }));
+    /* productos = lo devuelto en una Dev Parcial: [{ codigo, nombre, cantidad, valor }]; va al formato de devolución (tipo "fuera") */
+    addFuera(datos, productos = []) {
+      set((s) => ({
+        ...s,
+        fueraPicking: [...(s.fueraPicking || []), { id: uid("fp"), ...datos, fecha: s.route.fecha }],
+        devoluciones: [...s.devoluciones, ...productos.map((p) => ({
+          id: uid("dev"), tipo: "fuera", facturaId: null, firma: null, fecha: s.route.fecha, placa: s.route.placa,
+          cliente: datos.cliente, factura: datos.numero, asesor: datos.vendedor, causal: datos.causal,
+          codigoProducto: p.codigo || "", descripcion: p.nombre, cantidad: p.cantidad, valor: p.valor
+        }))]
+      }));
     },
     deleteFuera(id) {
-      set((s) => ({ ...s, fueraPicking: (s.fueraPicking || []).filter((r) => r.id !== id) }));
+      set((s) => {
+        const r = (s.fueraPicking || []).find((x) => x.id === id);
+        return {
+          ...s,
+          fueraPicking: (s.fueraPicking || []).filter((x) => x.id !== id),
+          devoluciones: r && r.estado === "Dev Parcial" ? s.devoluciones.filter((d) => !esDevDeFuera(d, r.numero)) : s.devoluciones
+        };
+      });
     },
 
     /* ---------- clientes ---------- */

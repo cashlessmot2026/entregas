@@ -92,7 +92,8 @@ export const auxApi = {
 /* ---------------- GUARDADO DE LA RUTA ---------------- */
 const nul = (v) => (v === "" || v === undefined ? null : v);
 
-export function buildRutaSnapshot(state, { cerrar = true } = {}) {
+/* cerrar = marca la ruta terminada · completo = envía también firmas y fotos aunque no se cierre */
+export function buildRutaSnapshot(state, { cerrar = true, completo = false } = {}) {
   const { route, session } = state;
   return {
     rutaId: route.rutaId || newUuid(),
@@ -100,6 +101,7 @@ export function buildRutaSnapshot(state, { cerrar = true } = {}) {
     usuario: session.usuario,
     pin: session.pin,
     cerrar,
+    completo,
     route,
     facturas: state.facturas,
     devoluciones: state.devoluciones,
@@ -113,10 +115,11 @@ export function buildRutaSnapshot(state, { cerrar = true } = {}) {
 export function snapshotToPayload(snap) {
   const { route, facturas, devoluciones, reenvios } = snap;
   const fuera = snap.fueraPicking || [];
-  const liviano = !snap.cerrar;
+  const liviano = !snap.cerrar && !snap.completo;
   const cuadre = computeCuadre(facturas, devoluciones);
   return {
     ruta_id: snap.rutaId,
+    reabrir: !snap.cerrar && !!route.reabrir, // el auxiliar reabrió una ruta que ya estaba terminada
     route: { fecha: nul(route.fecha), planilla: route.planilla || "", placa: route.placa || "", conductor: route.conductor || "" },
     valor_total_planilla: cuadre.valorTotalPlanilla,
     total_a_legalizar: cuadre.totalALegalizar,
@@ -184,6 +187,7 @@ export function snapshotToPayload(snap) {
       const z = normFuera(r);
       return { numero: z.numero, valor: z.valor, fecha: nul(z.fecha),
         detalle: { tipo: "fuera_picking", cliente: z.cliente, vendedor: z.vendedor, forma_pago: z.formaPago, estado: z.estado, observaciones: z.observaciones,
+          causal: z.causal, valor_devuelto: z.valorDevuelto,
           mixto_transferencia: z.mixtoTransferencia, mixto_efectivo: z.mixtoEfectivo, comprobante: z.comprobante || null } };
     })]
   };

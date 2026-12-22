@@ -43,8 +43,8 @@ export default function Cuadre() {
         lineas: [
           "Cliente: " + (r.cliente || "-"),
           "Vendedor: " + (r.vendedor || "-") + " · Estado: " + (r.estado || "-"),
-          "Valor factura: " + money(num(r.valor)),
-          pagos(r.formaPago, num(r.valor), r.mixtoTransferencia, r.mixtoEfectivo),
+          "Valor factura: " + money(num(r.valor)) + (num(r.valorDevuelto) ? " · Devuelto: " + money(r.valorDevuelto) : ""),
+          pagos(r.formaPago, num(r.valor) - num(r.valorDevuelto), r.mixtoTransferencia, r.mixtoEfectivo),
           ...(r.observaciones ? ["Observaciones: " + r.observaciones] : [])
         ]
       }));

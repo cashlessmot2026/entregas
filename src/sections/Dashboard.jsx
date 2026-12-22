@@ -15,7 +15,7 @@ function Ring({ pct }) {
   );
 }
 
-export default function Dashboard({ onNavigate, ofertas = [], onCargar, onActualizar, buscando, seguimiento, onTerminar, guardando }) {
+export default function Dashboard({ onNavigate, ofertas = [], onCargar, onActualizar, buscando, seguimiento, onTerminar, onReabrir, guardando }) {
   const { state, actions } = useStore();
   const { route, facturas, devoluciones } = state;
 
@@ -89,7 +89,12 @@ export default function Dashboard({ onNavigate, ofertas = [], onCargar, onActual
         <button className="btn btn-finish" disabled={guardando || !k.total} onClick={onTerminar}>
           {guardando ? "Guardando..." : route.terminada ? "🏁 TERMINAR RUTA (guardar cambios)" : "🏁 TERMINAR RUTA"}
         </button>
-        {route.terminada && <div className="hero-done">Ruta guardada. Puedes seguir editando las facturas: los cambios se guardan solos.</div>}
+        {route.terminada && (
+          <>
+            <button className="btn btn-reopen" disabled={guardando} onClick={onReabrir}>↺ REABRIR RUTA PARA MODIFICARLA</button>
+            <div className="hero-done">Ruta terminada y guardada. Reábrela si necesitas corregir facturas, devoluciones o fuera de picking.</div>
+          </>
+        )}
       </section>
 
       {seguimiento && (
@@ -119,9 +124,9 @@ export default function Dashboard({ onNavigate, ofertas = [], onCargar, onActual
           <h2>📥 Otras rutas disponibles</h2>
           <div className="planilla-list">
             {ofertas.map((r) => (
-              <button key={r.id} className="planilla-item" onClick={() => onCargar(r)}>
+              <button key={r.id} className="planilla-item" disabled={guardando} onClick={() => onCargar(r)}>
                 <div className="planilla-placa">🚚 {r.placa || "-"}</div>
-                <div className="planilla-info"><b>Planilla {r.planilla || "-"}{r.estado === "cerrada" ? " · Terminada" : ""}</b><span>{r.fecha || "-"} · {r.conductor}</span></div>
+                <div className="planilla-info"><b>Planilla {r.planilla || "-"}{r.estado === "cerrada" ? " · Terminada (toca para reabrir)" : ""}</b><span>{r.fecha || "-"} · {r.conductor}</span></div>
                 <div className="planilla-count">{r.facturas.length}<small>facturas</small></div>
               </button>
             ))}

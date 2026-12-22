@@ -117,6 +117,8 @@ export function normFuera(z) {
   const d = z.detalle || {};
   return {
     ...normReenvio(z),
+    causal: z.causal ?? d.causal ?? "",
+    valorDevuelto: Number(z.valorDevuelto ?? d.valor_devuelto) || 0, // Dev Parcial: suma de los productos devueltos
     mixtoTransferencia: Number(z.mixtoTransferencia ?? d.mixto_transferencia) || 0,
     mixtoEfectivo: Number(z.mixtoEfectivo ?? d.mixto_efectivo) || 0,
     comprobante: z.comprobante ?? d.comprobante ?? null

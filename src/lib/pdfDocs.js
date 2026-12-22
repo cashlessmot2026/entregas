@@ -138,7 +138,8 @@ export async function pdfCuadre(route, cuadre, nombreArchivo, reenvios = [], fue
     pdf.setFont("helvetica", "normal"); pdf.setFontSize(8.5);
     fuera.forEach((z) => {
       const pago = z.formaPago ? z.formaPago + (z.mixtoTransferencia || z.mixtoEfectivo ? " (Transf. " + money(z.mixtoTransferencia) + " / Efectivo " + money(z.mixtoEfectivo) + ")" : "") : "";
-      const partes = ["Fact. " + z.numero, pago && "Pago: " + pago, z.estado && "Estado: " + z.estado, "Valor: " + money(z.valor)].filter(Boolean);
+      const partes = ["Fact. " + z.numero, pago && "Pago: " + pago, z.estado && "Estado: " + z.estado, "Valor: " + money(z.valor),
+        z.valorDevuelto && "Devuelto: " + money(z.valorDevuelto) + " · Saldo: " + money(z.valor - z.valorDevuelto)].filter(Boolean);
       lineasNota.push(...pdf.splitTextToSize("• " + partes.join(" · "), W - wl - 4).map((t) => [t, false]));
     });
   }

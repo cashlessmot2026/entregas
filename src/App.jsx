@@ -72,6 +72,17 @@ export default function App() {
     return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
   }, [toast, refreshPending]);
 
+  /* Sube el avance de la ruta. Primero lo que quedó en cola: si la ruta se terminó sin internet y luego
+     se reabrió, esa copia vieja no puede llegar después de los cambios nuevos. */
+  const subirAvance = useCallback(async () => {
+    await syncPending();
+    const cola = await getPending();
+    const s = stateRef.current;
+    if (!s || !s.route.rutaId || cola.some((p) => p.rutaId === s.route.rutaId)) return;
+    const res = await sincronizarAvance(buildRutaSnapshot(s, { cerrar: !!s.route.terminada }));
+    if (res) actions.setSync({ dirty: false, ...(res.actualizado_at ? { syncedAt: res.actualizado_at } : {}), ...(res.reabierta ? { reabrir: false } : {}) });
+  }, [actions]);
+
   /* Trae la ruta que el administrador le asignó al auxiliar (por su nombre en el archivo) */
   const buscarRutaAsignada = useCallback(async (manual = false) => {
     const s = stateRef.current;
@@ -89,8 +100,7 @@ export default function App() {
         // 2) estado local de una versión anterior (sin marca de sincronización) o con cambios sin subir:
         //    manda lo de este equipo; el servidor nunca debe pisar trabajo que aún no subió
         if (s.route.dirty || (!s.route.syncedAt && s.facturas.length)) {
-          const res = await sincronizarAvance(buildRutaSnapshot(s, { cerrar: !!s.route.terminada }));
-          if (res) actions.setSync({ dirty: false, ...(res.actualizado_at ? { syncedAt: res.actualizado_at } : {}) });
+          await subirAvance();
         } else if (local.actualizado_at && local.actualizado_at !== s.route.syncedAt) {
           // otro equipo (APK o enlace web) modificó la ruta: se traen esos cambios
           skipPush.current = true;
@@ -116,7 +126,7 @@ export default function App() {
     } catch (e) {
       if (manual) toast("No se pudo consultar la ruta: " + e.message, "error");
     } finally { setBuscandoRuta(false); }
-  }, [actions, toast]);
+  }, [actions, toast, subirAvance]);
 
   /* Catálogo de productos que administra el admin (los auxiliares solo lo consultan) */
   const cargarProductos = useCallback(async () => {
@@ -167,11 +177,10 @@ export default function App() {
     const t = setTimeout(async () => {
       const s = stateRef.current;
       if (!s || s.route.rutaId !== rutaId) return;
-      const res = await sincronizarAvance(buildRutaSnapshot(s, { cerrar: !!s.route.terminada }));
-      if (res) actions.setSync({ dirty: false, ...(res.actualizado_at ? { syncedAt: res.actualizado_at } : {}) });
+      await subirAvance();
     }, terminada ? 6000 : 4000);
     return () => clearTimeout(t);
-  }, [usuario, rutaId, facturasSt, devolucionesSt, reenviosSt, fueraSt, terminada, actions]);
+  }, [usuario, rutaId, facturasSt, devolucionesSt, reenviosSt, fueraSt, terminada, actions, subirAvance]);
 
   const navigate = useCallback((id) => {
     setSection(id);
@@ -228,6 +237,45 @@ export default function App() {
     setTimeout(() => buscarRutaAsignada(), 300);
   };
 
+  const reabrirRuta = () => {
+    if (!confirm("¿Reabrir la ruta? Quedará otra vez en curso para modificar facturas, devoluciones y fuera de picking. Cuando acabes, toca de nuevo TERMINAR RUTA.")) return;
+    skipPush.current = false;
+    actions.reabrirRuta();
+    toast("Ruta reabierta: ya puedes hacer los cambios", "success");
+  };
+
+  /* Cambia a otra ruta de la lista. Si esa ruta ya estaba terminada, se reabre. */
+  const cargarRuta = async (r) => {
+    const reabrir = r.estado === "cerrada";
+    const enCurso = state.facturas.length > 0 && !state.route.terminada;
+    const msg = (enCurso ? "Tienes una ruta sin terminar en este equipo: se guardará su avance y podrás volver a ella desde «Otras rutas disponibles».\n" : "") +
+      (reabrir ? "¿Reabrir la ruta de la planilla " + (r.planilla || "-") + " para modificarla?" : enCurso ? "¿Cambiar a la otra ruta?" : "");
+    if (msg && !confirm(msg)) return;
+    setGuardando(true);
+    try {
+      // antes de reemplazar la ruta de este equipo se sube completa (con fotos); sin internet queda en cola
+      const s = stateRef.current;
+      if (s.route.rutaId && (s.route.dirty || s.facturas.some((f) => f.transferenciaFoto))) {
+        await guardarRuta(buildRutaSnapshot(s, { cerrar: !!s.route.terminada, completo: true }));
+      }
+      let ruta = r;
+      await syncPending();
+      try {
+        const rutas = await auxApi.rutas(s.session.usuario, s.session.pin);
+        setAsignadas(rutas);
+        ruta = rutas.find((x) => x.id === r.id) || r;
+      } catch { /* sin internet: se usa la copia que ya estaba en la lista */ }
+      if ((await getPending()).some((p) => p.rutaId === r.id)) {
+        toast("Esa ruta tiene cambios sin subir. Conéctate a internet e inténtalo de nuevo.", "error");
+        return;
+      }
+      const cerrada = ruta.estado === "cerrada";
+      skipPush.current = !cerrada;
+      actions.loadAsignada(ruta, { reabrir: cerrada });
+      toast(cerrada ? "Ruta reabierta: ya puedes hacer los cambios" : "Ruta cargada", "success");
+    } finally { setGuardando(false); refreshPending(); }
+  };
+
   const salir = () => {
     if (confirm("¿Cerrar la sesión de " + state.session.auxiliar + "? La ruta en curso se conserva en el equipo.")) actions.logout();
   };
@@ -259,11 +307,8 @@ export default function App() {
           <Dashboard
             onNavigate={navigate}
             ofertas={ofertas}
-            onCargar={(r) => {
-              if (state.facturas.length && !state.route.terminada && !confirm("Tienes una ruta sin terminar en este equipo (su avance ya se sincroniza). ¿Cambiar a la otra ruta?")) return;
-              actions.loadAsignada(r);
-              toast("Ruta cargada", "success");
-            }}
+            onCargar={cargarRuta}
+            onReabrir={reabrirRuta}
             onActualizar={() => { buscarRutaAsignada(true); cargarProductos(); }}
             buscando={buscandoRuta}
             onTerminar={terminarRuta}
