@@ -141,8 +141,9 @@ function createActions(set, get) {
     },
 
     /* ---------- ruta asignada por el administrador ---------- */
-    /* reabrir = la ruta estaba terminada y el auxiliar la abre de nuevo para modificarla */
-    loadAsignada(r, { reabrir = false, vistoAt = "" } = {}) {
+    /* elegida = la abrió el auxiliar a mano: no se cambia sola por otra más reciente
+       reabrir = la ruta estaba terminada y el auxiliar la abre de nuevo para modificarla */
+    loadAsignada(r, { reabrir = false, vistoAt = "", elegida = false } = {}) {
       set((s) => {
         let vendedores = s.vendedores;
         let clientes = s.clientes;
@@ -167,7 +168,7 @@ function createActions(set, get) {
             conductor: r.conductor || "", placa: r.placa || "", fecha: r.fecha || s.route.fecha,
             planilla: r.planilla || "", rutaId: r.id,
             terminada: r.estado === "cerrada" && !reabrir, terminadaAt: r.estado === "cerrada" && !reabrir ? new Date().toISOString() : "",
-            syncedAt: r.actualizado_at || "", dirty: reabrir, reabrir, vistoAt
+            syncedAt: r.actualizado_at || "", dirty: reabrir, reabrir, vistoAt, elegida
           },
           facturas: facturasFull,
           devoluciones,

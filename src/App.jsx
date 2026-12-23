@@ -114,16 +114,27 @@ export default function App() {
       const vistoAt = ultimaMarca(rutas);
       const limpio = !s.route.dirty && !(await getPending()).length;
 
+      // rutas abiertas de la fecha de la última terminada o posteriores. Una planilla vieja que quedó sin terminar
+      // no se carga sola: se abre a mano desde «Otras rutas disponibles»
+      const fechaCerrada = rutas.reduce((m, r) => (r.estado === "cerrada" && (r.fecha || "") > m ? r.fecha : m), "");
+      const vigentes = abiertas.filter((r) => (r.fecha || "") >= fechaCerrada);
+
       /* Mismo auxiliar en dos equipos (APK y enlace web): los dos deben mostrar la misma ruta.
-         - Equipo sin ruta y sin rutas abiertas: se muestra la última trabajada, aunque ya esté terminada.
-         - Otro equipo trabajó después en otra ruta: se pasa a esa, si aquí no hay nada sin guardar.
-           (las fotos de comprobante solo se suben al terminar: con fotos aquí no se cambia sola) */
+         a) equipo sin ruta y sin rutas vigentes: la más reciente que se haya trabajado, aunque esté terminada
+         b) otro equipo trabajó después en otra ruta de la misma fecha o posterior: se pasa a esa
+            (nunca sola a una anterior: un equipo atrasado puede volver a subir una planilla vieja)
+         c) aquí quedó una planilla anterior que nadie eligió a mano y ya se trabajó una de fecha posterior: se pasa a esa
+         Solo si aquí no hay nada sin guardar (las fotos de comprobante se suben al terminar: con fotos no se cambia sola) */
       const desde = s.route.vistoAt ?? s.route.syncedAt ?? "";
-      const deOtroEquipo = (r) => r.id !== s.route.rutaId && r.actualizado_at && subidasAqui.get(r.id) !== r.actualizado_at
-        && (!s.facturas.length || r.actualizado_at > desde) && (r.estado !== "cerrada" || !abiertas.length);
-      const seguir = limpio && (s.route.terminada || !s.facturas.some((f) => f.transferenciaFoto))
-        && (s.facturas.length || !abiertas.length)
-        && rutas.filter(deOtroEquipo).sort((x, y) => (x.actualizado_at < y.actualizado_at ? 1 : -1))[0];
+      const otras = rutas.filter((r) => r.id !== s.route.rutaId && r.actualizado_at);
+      const masReciente = (l) => [...l].sort((x, y) => (y.fecha || "").localeCompare(x.fecha || "") || (x.actualizado_at < y.actualizado_at ? 1 : -1))[0];
+      let seguir = null;
+      if (limpio && !s.facturas.length) seguir = vigentes.length ? null : masReciente(otras);
+      else if (limpio && (s.route.terminada || !s.facturas.some((f) => f.transferenciaFoto))) {
+        seguir = otras.filter((r) => r.actualizado_at > desde && (r.fecha || "") >= (s.route.fecha || "") && subidasAqui.get(r.id) !== r.actualizado_at && (r.estado !== "cerrada" || !vigentes.length))
+          .sort((x, y) => (x.actualizado_at < y.actualizado_at ? 1 : -1))[0];
+        if (!seguir && !s.route.elegida) seguir = masReciente(otras.filter((r) => (r.fecha || "") > (s.route.fecha || "")));
+      }
       if (seguir) {
         skipPush.current = true;
         actions.loadAsignada(seguir, { vistoAt });
@@ -154,11 +165,11 @@ export default function App() {
       }
       const s2 = stateRef.current;
       if (!local || s2.route.terminada) {
-        if ((!s2.facturas.length || s2.route.terminada) && abiertas.length && abiertas[0].id !== s2.route.rutaId) {
+        if ((!s2.facturas.length || s2.route.terminada) && vigentes.length && vigentes[0].id !== s2.route.rutaId) {
           // ruta nueva del administrador: reemplaza la anterior (si estaba terminada, ya quedó guardada)
           skipPush.current = true;
-          actions.loadAsignada(abiertas[0], { vistoAt });
-          toast("Ruta asignada cargada: " + (abiertas[0].placa || "") + " · " + abiertas[0].facturas.length + " facturas", "success");
+          actions.loadAsignada(vigentes[0], { vistoAt });
+          toast("Ruta asignada cargada: " + (vigentes[0].placa || "") + " · " + vigentes[0].facturas.length + " facturas", "success");
         } else if (manual && !abiertas.length && !local) {
           toast("No tienes rutas nuevas asignadas", "info");
         }
@@ -323,7 +334,7 @@ export default function App() {
       }
       const cerrada = ruta.estado === "cerrada";
       skipPush.current = !cerrada;
-      actions.loadAsignada(ruta, { reabrir: cerrada, vistoAt });
+      actions.loadAsignada(ruta, { reabrir: cerrada, vistoAt, elegida: true });
       toast(cerrada ? "Ruta reabierta: ya puedes hacer los cambios" : "Ruta cargada", "success");
     } finally { setGuardando(false); refreshPending(); }
   };
