@@ -142,7 +142,7 @@ function createActions(set, get) {
 
     /* ---------- ruta asignada por el administrador ---------- */
     /* reabrir = la ruta estaba terminada y el auxiliar la abre de nuevo para modificarla */
-    loadAsignada(r, { reabrir = false } = {}) {
+    loadAsignada(r, { reabrir = false, vistoAt = "" } = {}) {
       set((s) => {
         let vendedores = s.vendedores;
         let clientes = s.clientes;
@@ -167,7 +167,7 @@ function createActions(set, get) {
             conductor: r.conductor || "", placa: r.placa || "", fecha: r.fecha || s.route.fecha,
             planilla: r.planilla || "", rutaId: r.id,
             terminada: r.estado === "cerrada" && !reabrir, terminadaAt: r.estado === "cerrada" && !reabrir ? new Date().toISOString() : "",
-            syncedAt: r.actualizado_at || "", dirty: reabrir, reabrir
+            syncedAt: r.actualizado_at || "", dirty: reabrir, reabrir, vistoAt
           },
           facturas: facturasFull,
           devoluciones,
@@ -201,6 +201,33 @@ function createActions(set, get) {
           reenvios: reenviosDeServidor(r),
           fueraPicking: fueraDeServidor(r),
           route: { ...s.route, syncedAt: r.actualizado_at || s.route.syncedAt || "", dirty: false, terminada: r.estado === "cerrada" && !s.route.reabrir }
+        };
+      });
+    },
+    /* Este equipo tiene cambios sin subir y otro equipo también guardó la misma ruta: antes de subir lo de aquí se
+       recupera lo que el otro ya confirmó (y aquí sigue pendiente) para no borrarlo. */
+    fusionarServidor(r) {
+      set((s) => {
+        const locales = new Map(s.facturas.map((f) => [String(f.numero), f]));
+        const tomar = (r.facturas || []).filter((rf) => { const l = locales.get(String(rf.numero)); return !l || (rf.confirmada && !l.confirmada); });
+        const nums = new Set(tomar.map((rf) => String(rf.numero)));
+        const nuevas = new Map(tomar.map((rf) => {
+          const l = locales.get(String(rf.numero)), n = facturaDeServidor(rf, r);
+          return [String(rf.numero), l ? { ...l, ...n, id: l.id, firma: n.firma || l.firma, transferenciaFoto: l.transferenciaFoto } : n];
+        }));
+        const facturas0 = [...s.facturas.map((f) => nuevas.get(String(f.numero)) || f), ...[...nuevas].filter(([n]) => !locales.has(n)).map(([, f]) => f)];
+        const faltan = (deServidor, deAqui) => deServidor.filter((z) => !deAqui.some((x) => String(x.numero) === String(z.numero)));
+        const fueraNueva = faltan(fueraDeServidor(r), s.fueraPicking || []);
+        const numsFuera = new Set(fueraNueva.map((z) => String(z.numero)));
+        const devoluciones = [
+          ...s.devoluciones.filter((d) => d.tipo === "fuera" || !nums.has(String(d.factura))),
+          ...devolucionesDeServidor(r, facturas0).filter((d) => (d.tipo === "fuera" ? numsFuera : nums).has(String(d.factura)))
+        ];
+        return {
+          ...s, devoluciones, facturas: datosDevTotal(facturas0, devoluciones),
+          reenvios: [...s.reenvios, ...faltan(reenviosDeServidor(r), s.reenvios)],
+          fueraPicking: [...(s.fueraPicking || []), ...fueraNueva],
+          route: { ...s.route, syncedAt: r.actualizado_at || "", terminada: s.route.terminada || (r.estado === "cerrada" && !s.route.reabrir) }
         };
       });
     },

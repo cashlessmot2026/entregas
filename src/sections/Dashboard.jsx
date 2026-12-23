@@ -15,7 +15,7 @@ function Ring({ pct }) {
   );
 }
 
-export default function Dashboard({ onNavigate, ofertas = [], onCargar, onActualizar, buscando, seguimiento, onTerminar, onReabrir, guardando }) {
+export default function Dashboard({ onNavigate, ofertas = [], onCargar, onActualizar, buscando, seguimiento, onTerminar, onReabrir, guardando, pendientes = 0, onSubir }) {
   const { state, actions } = useStore();
   const { route, facturas, devoluciones } = state;
 
@@ -92,10 +92,18 @@ export default function Dashboard({ onNavigate, ofertas = [], onCargar, onActual
         {route.terminada && (
           <>
             <button className="btn btn-reopen" disabled={guardando} onClick={onReabrir}>↺ REABRIR RUTA PARA MODIFICARLA</button>
-            <div className="hero-done">Ruta terminada y guardada. Reábrela si necesitas corregir facturas, devoluciones o fuera de picking.</div>
+            <div className="hero-done">{pendientes > 0 ? "Ruta terminada, guardada solo en este equipo." : "Ruta terminada y guardada."} Reábrela si necesitas corregir facturas, devoluciones o fuera de picking.</div>
           </>
         )}
       </section>
+
+      {pendientes > 0 && (
+        <div className="panel panel-aviso">
+          <h2>⚠ Falta subir {pendientes === 1 ? "una ruta" : pendientes + " rutas"}</h2>
+          <p className="hint">Está guardada solo en este equipo: el administrador y tus otros equipos (APK o enlace) aún no ven esos cambios.</p>
+          <div className="upload-row"><button className="btn btn-primary" disabled={guardando} onClick={onSubir}>{guardando ? "Subiendo..." : "⬆ Subir ahora"}</button></div>
+        </div>
+      )}
 
       {seguimiento && (
         <div className={"panel track" + (seguimiento.activo ? " on" : "")}>

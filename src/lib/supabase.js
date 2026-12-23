@@ -197,10 +197,16 @@ export function snapshotToPayload(snap) {
   };
 }
 
+/* Lo que subió este mismo equipo (ruta -> actualizado_at), para no confundirlo con el trabajo de otro */
+export const subidasAqui = new Map();
+let ultimoError = "";
+export const errorDeSubida = () => ultimoError;
+
 async function uploadSnapshot(snap) {
   const res = await rpc("aux_guardar_ruta", {
     p_usuario: snap.usuario, p_pin: snap.pin, p_data: snapshotToPayload(snap), p_cerrar: snap.cerrar !== false
   });
+  if (res && res.actualizado_at) subidasAqui.set(snap.rutaId, res.actualizado_at);
   return res;
 }
 
@@ -215,6 +221,7 @@ export async function guardarRuta(snap) {
     return { ok: true, queued: false, actualizado_at: res && res.actualizado_at };
   } catch (e) {
     console.error("Supabase:", e);
+    ultimoError = e.message || "";
     // si es un error de credenciales no tiene sentido reintentar solo
     await setPending([...(await getPending()), snap]);
     return { ok: false, queued: true, error: e };
@@ -239,7 +246,7 @@ export async function syncPending() {
     const rest = [];
     let sent = 0;
     for (const snap of list) {
-      try { await uploadSnapshot(snap); sent++; } catch (e) { console.warn("Reintento fallido:", e); rest.push(snap); }
+      try { await uploadSnapshot(snap); sent++; } catch (e) { console.warn("Reintento fallido:", e); ultimoError = e.message || ""; rest.push(snap); }
     }
     await setPending(rest);
     return sent;

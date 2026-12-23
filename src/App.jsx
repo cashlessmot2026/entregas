@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useStore, useToast } from "./store.jsx";
 import { SECTIONS } from "./lib/constants.js";
-import { buildRutaSnapshot, guardarRuta, syncPending, sincronizarAvance, auxApi } from "./lib/supabase.js";
+import { buildRutaSnapshot, guardarRuta, syncPending, sincronizarAvance, auxApi, subidasAqui, errorDeSubida } from "./lib/supabase.js";
 import { getPending } from "./lib/storage.js";
 import { useSeguimiento } from "./lib/seguimiento.js";
 import Login from "./components/Login.jsx";
@@ -25,6 +25,8 @@ const AdminApp = lazy(() => import("./admin/AdminApp.jsx"));
 const Mapas = lazy(() => import("./sections/Mapas.jsx"));
 
 const FILTRO_INICIAL = { estado: "TODOS", entrega: "TODAS", cliente: "TODOS", vendedor: "TODOS", busqueda: "" };
+const ultimaMarca = (rutas) => rutas.reduce((m, r) => ((r.actualizado_at || "") > m ? r.actualizado_at : m), "");
+
 const NAV_BAJA = ["dashboard", "entregas", "devolucion", "cuadre", "chat"];
 const NAV_LABEL = { dashboard: "Inicio", entregas: "Facturas", devolucion: "Devol.", cuadre: "Cuadre", chat: "Chat" };
 
@@ -75,11 +77,26 @@ export default function App() {
 
   /* Sube el avance de la ruta. Primero lo que quedó en cola: si la ruta se terminó sin internet y luego
      se reabrió, esa copia vieja no puede llegar después de los cambios nuevos. */
-  const subirAvance = useCallback(async () => {
+  const subirAvance = useCallback(async (delServidor) => {
     await syncPending();
     const cola = await getPending();
-    const s = stateRef.current;
-    if (!s || !s.route.rutaId || cola.some((p) => p.rutaId === s.route.rutaId)) return;
+    let s = stateRef.current;
+    if (!s || !s.route.rutaId || cola.some((p) => p.rutaId === s.route.rutaId) || !navigator.onLine) return;
+    // si otro equipo guardó esta ruta después de nuestra última copia, primero se recupera lo que confirmó
+    const id = s.route.rutaId;
+    let rutas = delServidor;
+    if (!rutas) {
+      try { rutas = await auxApi.rutas(s.session.usuario, s.session.pin); }
+      catch { return; } // sin conexión: queda marcada con cambios sin subir y se reintenta cada minuto
+    }
+    s = stateRef.current;
+    if (s.route.rutaId !== id) return;
+    const r = rutas.find((x) => x.id === id);
+    if (r && r.actualizado_at && r.actualizado_at !== s.route.syncedAt && r.actualizado_at !== subidasAqui.get(id)) {
+      actions.fusionarServidor(r);
+      await new Promise((ok) => setTimeout(ok, 50)); // espera a que stateRef tenga la fusión
+      s = stateRef.current;
+    }
     const res = await sincronizarAvance(buildRutaSnapshot(s, { cerrar: !!s.route.terminada }));
     if (res) actions.setSync({ dirty: false, ...(res.actualizado_at ? { syncedAt: res.actualizado_at } : {}), ...(res.reabierta ? { reabrir: false } : {}) });
   }, [actions]);
@@ -94,14 +111,36 @@ export default function App() {
       setAsignadas(rutas);
       const abiertas = rutas.filter((r) => r.estado !== "cerrada");
       const local = rutas.find((r) => r.id === s.route.rutaId);
+      const vistoAt = ultimaMarca(rutas);
+      const limpio = !s.route.dirty && !(await getPending()).length;
+
+      /* Mismo auxiliar en dos equipos (APK y enlace web): los dos deben mostrar la misma ruta.
+         - Equipo sin ruta y sin rutas abiertas: se muestra la última trabajada, aunque ya esté terminada.
+         - Otro equipo trabajó después en otra ruta: se pasa a esa, si aquí no hay nada sin guardar.
+           (las fotos de comprobante solo se suben al terminar: con fotos aquí no se cambia sola) */
+      const desde = s.route.vistoAt ?? s.route.syncedAt ?? "";
+      const deOtroEquipo = (r) => r.id !== s.route.rutaId && r.actualizado_at && subidasAqui.get(r.id) !== r.actualizado_at
+        && (!s.facturas.length || r.actualizado_at > desde) && (r.estado !== "cerrada" || !abiertas.length);
+      const seguir = limpio && (s.route.terminada || !s.facturas.some((f) => f.transferenciaFoto))
+        && (s.facturas.length || !abiertas.length)
+        && rutas.filter(deOtroEquipo).sort((x, y) => (x.actualizado_at < y.actualizado_at ? 1 : -1))[0];
+      if (seguir) {
+        skipPush.current = true;
+        actions.loadAsignada(seguir, { vistoAt });
+        toast((seguir.estado === "cerrada" ? "Tu última ruta (terminada): " : "Ruta en curso: ") + (seguir.placa || "") + " · planilla " + (seguir.planilla || "-"), "success");
+        return;
+      }
+      if (s.facturas.length) actions.setSync({ vistoAt });
+
       if (local) {
         // 1) lo que quedó en cola sin subir (ruta terminada sin internet) se sube ANTES de traer nada del servidor
         await syncPending();
         if ((await getPending()).length) return;
-        // 2) estado local de una versión anterior (sin marca de sincronización) o con cambios sin subir:
-        //    manda lo de este equipo; el servidor nunca debe pisar trabajo que aún no subió
-        if (s.route.dirty || (!s.route.syncedAt && s.facturas.length)) {
-          await subirAvance();
+        // 2) hay cambios sin subir en este equipo (o es el estado de una versión anterior, que no lo marcaba):
+        //    manda lo de aquí, pero antes se recupera lo que otro equipo haya confirmado para no borrarlo.
+        //    Una ruta recién cargada y sin tocar (dirty = false) NO se sube: su copia puede estar vieja.
+        if (s.route.dirty || (s.route.dirty === undefined && !s.route.syncedAt && s.facturas.length)) {
+          await subirAvance(rutas);
         } else if (local.actualizado_at && local.actualizado_at !== s.route.syncedAt) {
           // otro equipo (APK o enlace web) modificó la ruta: se traen esos cambios
           skipPush.current = true;
@@ -118,7 +157,7 @@ export default function App() {
         if ((!s2.facturas.length || s2.route.terminada) && abiertas.length && abiertas[0].id !== s2.route.rutaId) {
           // ruta nueva del administrador: reemplaza la anterior (si estaba terminada, ya quedó guardada)
           skipPush.current = true;
-          actions.loadAsignada(abiertas[0]);
+          actions.loadAsignada(abiertas[0], { vistoAt });
           toast("Ruta asignada cargada: " + (abiertas[0].placa || "") + " · " + abiertas[0].facturas.length + " facturas", "success");
         } else if (manual && !abiertas.length && !local) {
           toast("No tienes rutas nuevas asignadas", "info");
@@ -126,8 +165,8 @@ export default function App() {
       }
     } catch (e) {
       if (manual) toast("No se pudo consultar la ruta: " + e.message, "error");
-    } finally { setBuscandoRuta(false); }
-  }, [actions, toast, subirAvance]);
+    } finally { setBuscandoRuta(false); refreshPending(); }
+  }, [actions, toast, subirAvance, refreshPending]);
 
   /* Catálogo de productos que administra el admin (los auxiliares solo lo consultan) */
   const cargarProductos = useCallback(async () => {
@@ -238,6 +277,16 @@ export default function App() {
     setTimeout(() => buscarRutaAsignada(), 300);
   };
 
+  const subirPendientes = async () => {
+    setGuardando(true);
+    await syncPending();
+    const quedan = (await getPending()).length;
+    setGuardando(false);
+    if (quedan) toast("Aún no se pudo subir: " + (navigator.onLine ? errorDeSubida() || "error con el servidor" : "no hay internet"), "error");
+    else { toast("Ruta subida: ya se ve en todos los equipos", "success"); buscarRutaAsignada(); }
+    refreshPending();
+  };
+
   const reabrirRuta = () => {
     if (!confirm("¿Reabrir la ruta? Quedará otra vez en curso para modificar facturas, devoluciones y fuera de picking. Cuando acabes, toca de nuevo TERMINAR RUTA.")) return;
     skipPush.current = false;
@@ -260,10 +309,12 @@ export default function App() {
         await guardarRuta(buildRutaSnapshot(s, { cerrar: !!s.route.terminada, completo: true }));
       }
       let ruta = r;
+      let vistoAt = ultimaMarca(asignadas);
       await syncPending();
       try {
         const rutas = await auxApi.rutas(s.session.usuario, s.session.pin);
         setAsignadas(rutas);
+        vistoAt = ultimaMarca(rutas);
         ruta = rutas.find((x) => x.id === r.id) || r;
       } catch { /* sin internet: se usa la copia que ya estaba en la lista */ }
       if ((await getPending()).some((p) => p.rutaId === r.id)) {
@@ -272,7 +323,7 @@ export default function App() {
       }
       const cerrada = ruta.estado === "cerrada";
       skipPush.current = !cerrada;
-      actions.loadAsignada(ruta, { reabrir: cerrada });
+      actions.loadAsignada(ruta, { reabrir: cerrada, vistoAt });
       toast(cerrada ? "Ruta reabierta: ya puedes hacer los cambios" : "Ruta cargada", "success");
     } finally { setGuardando(false); refreshPending(); }
   };
@@ -313,6 +364,8 @@ export default function App() {
             onActualizar={() => { buscarRutaAsignada(true); cargarProductos(); }}
             buscando={buscandoRuta}
             onTerminar={terminarRuta}
+            pendientes={pendientes}
+            onSubir={subirPendientes}
             guardando={guardando}
             seguimiento={seguimiento}
           />
