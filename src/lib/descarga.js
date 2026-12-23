@@ -19,29 +19,39 @@ function blobToBase64(blob) {
 }
 
 /* Devuelve true si se entregó, false si el usuario canceló el menú de compartir */
-export async function entregarArchivo(blob, filename) {
+export const entregarArchivo = (blob, filename) => entregarArchivos([{ blob, filename }], filename);
+
+/* Varios archivos a la vez ([{ blob, filename }]): en el APK un solo menú Compartir con todos; en el navegador, una descarga por archivo */
+export async function entregarArchivos(archivos, titulo) {
   if (esApp()) {
     const { Filesystem, Directory } = await import("@capacitor/filesystem");
     const { Share } = await import("@capacitor/share");
-    const data = await blobToBase64(blob);
-    const saved = await Filesystem.writeFile({ path: filename, data, directory: Directory.Cache });
+    const uris = [];
+    for (const { blob, filename } of archivos) {
+      const data = await blobToBase64(blob);
+      uris.push((await Filesystem.writeFile({ path: filename, data, directory: Directory.Cache })).uri);
+    }
     try {
-      await Share.share({ title: filename, dialogTitle: "Guardar o imprimir " + filename, url: saved.uri });
+      await Share.share({ title: titulo, dialogTitle: "Guardar o imprimir " + titulo, ...(uris.length === 1 ? { url: uris[0] } : { files: uris }) });
     } catch (e) {
       if (/cancel/i.test(String(e && (e.message || e)))) return false;
       throw e;
     }
     return true;
   }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  for (let i = 0; i < archivos.length; i++) {
+    if (i) await new Promise((ok) => setTimeout(ok, 400)); // seguidas sin pausa, el navegador descarta algunas
+    const url = URL.createObjectURL(archivos[i].blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = archivos[i].filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
   return true;
 }
 
-export const entregarPdf = (pdf, nombre) => entregarArchivo(pdf.output("blob"), nombre.replace(/\.pdf$/i, "") + ".pdf");
+export const archivoPdf = (pdf, nombre) => ({ blob: pdf.output("blob"), filename: nombre.replace(/\.pdf$/i, "") + ".pdf" });
+export const entregarPdf = (pdf, nombre) => { const a = archivoPdf(pdf, nombre); return entregarArchivo(a.blob, a.filename); };

@@ -1037,6 +1037,29 @@ begin
   ), '[]'::jsonb);
 end $$;
 
+-- Comprobantes de transferencia de UNA ruta del propio auxiliar (facturas y fuera de picking),
+-- para el PDF de transferencias del Historial. Van aparte porque las fotos pesan.
+create or replace function public.aux_ruta_fotos(p_usuario text, p_pin text, p_ruta_id uuid) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare a public.auxiliares;
+begin
+  a := public._check_aux(p_usuario, p_pin);
+  if not exists (select 1 from public.rutas r where r.id = p_ruta_id and r.auxiliar_id = a.id) then
+    raise exception 'Ruta no encontrada';
+  end if;
+  return jsonb_build_object(
+    'facturas', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'numero', f.numero_factura, 'cliente', f.cliente, 'razon_social', f.razon_social, 'vendedor', f.vendedor,
+        'estado', f.estado_entrega, 'fecha', f.fecha, 'valor', f.valor_factura, 'valor_pagado', f.valor_pagado,
+        'forma_pago', f.forma_pago, 'mixto_transferencia', f.mixto_transferencia, 'mixto_efectivo', f.mixto_efectivo,
+        'observaciones', f.observaciones, 'comprobante', f.comprobante_pago) order by f.created_at, f.numero_factura)
+      from public.facturas f where f.ruta_id = p_ruta_id and f.comprobante_pago is not null), '[]'::jsonb),
+    'fuera', coalesce((
+      select jsonb_agg(jsonb_build_object('numero', z.numero_factura, 'valor', z.valor_total, 'fecha', z.fecha, 'detalle', z.detalle))
+      from public.reenvios z where z.ruta_id = p_ruta_id and z.detalle->>'tipo' = 'fuera_picking' and z.detalle->>'comprobante' is not null), '[]'::jsonb));
+end $$;
+
 -- =====================================================================
 --  Permisos: solo las funciones públicas quedan abiertas a la llave anon
 -- =====================================================================
@@ -1296,6 +1319,7 @@ grant execute on function
   public.aux_login(text, text),
   public.aux_rutas(text, text),
   public.aux_historial(text, text, int),
+  public.aux_ruta_fotos(text, text, uuid),
   public.aux_guardar_ruta(text, text, jsonb, boolean),
   public.aux_reenvios_disponibles(text, text),
   public.aux_tomar_reenvio(text, text, uuid, text, uuid),

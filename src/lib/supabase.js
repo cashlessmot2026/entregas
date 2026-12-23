@@ -69,6 +69,7 @@ export const auxApi = {
   login: (usuario, pin) => rpc("aux_login", { p_usuario: usuario, p_pin: pin }),
   rutas: (usuario, pin) => rpc("aux_rutas", { p_usuario: usuario, p_pin: pin }),
   historial: (usuario, pin) => rpc("aux_historial", { p_usuario: usuario, p_pin: pin, p_limit: 120 }),
+  rutaFotos: (usuario, pin, rutaId) => rpc("aux_ruta_fotos", { p_usuario: usuario, p_pin: pin, p_ruta_id: rutaId }),
   reenviosDisponibles: (usuario, pin) => rpc("aux_reenvios_disponibles", { p_usuario: usuario, p_pin: pin }),
   tomarReenvio: (usuario, pin, rutaOrigen, numero, rutaDestino) => rpc("aux_tomar_reenvio", {
     p_usuario: usuario, p_pin: pin, p_ruta_origen: rutaOrigen, p_numero: numero, p_ruta_destino: rutaDestino

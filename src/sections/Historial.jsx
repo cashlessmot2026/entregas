@@ -2,11 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import { useStore, useToast } from "../store.jsx";
 import { auxApi } from "../lib/supabase.js";
 import { CUADRE_BUCKETS } from "../lib/constants.js";
-import { cuadreGuardado } from "../lib/calc.js";
-import { money, splitReenvios } from "../lib/utils.js";
+import { cuadreGuardado, facturaSaldoAPagar } from "../lib/calc.js";
+import { archivoPdf, entregarArchivos } from "../lib/descarga.js";
+import { facturaDeFotos, itemsTransferencias } from "../lib/transferencias.js";
+import { fotosPago, money, normFuera, splitReenvios } from "../lib/utils.js";
 
 const BADGE = { OK: "badge-ok", "Dev Parcial": "badge-warn", "Dev Total": "badge-danger", "Reenvío": "badge-warn" };
 const hora = (iso) => (iso ? new Date(iso).toLocaleString("es-CO", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+
+const nombre = (tipo, r) => `${tipo}_${r.placa || "ruta"}_${r.fecha || ""}`;
 
 /* Historial de rutas del auxiliar (todas las que tiene en el servidor, no solo la de hoy) */
 export default function Historial() {
@@ -15,6 +19,7 @@ export default function Historial() {
   const [rutas, setRutas] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [abierta, setAbierta] = useState(null);
+  const [generando, setGenerando] = useState(""); // qué PDF se está armando
   const { usuario, pin, auxiliar } = state.session;
 
   const cargar = useCallback(async () => {
@@ -29,22 +34,75 @@ export default function Historial() {
 
   const ruta = (r) => ({ auxiliar, conductor: r.conductor, placa: r.placa, fecha: r.fecha, planilla: r.planilla });
 
-  const pdfCuadre = async (r) => {
-    try {
-      const { pdfCuadre: gen } = await import("../lib/pdfDocs.js");
-      await gen(ruta(r), cuadreGuardado(r), `cuadre_${r.placa || "ruta"}_${r.fecha || ""}`, splitReenvios(r.reenvios).reenvios, splitReenvios(r.reenvios).fuera);
-    } catch (e) { toast("No se pudo generar el PDF: " + (e.message || e), "error"); }
+  /* Generadores: "entregar" es opcional; sin él, cada PDF se descarga/comparte de una vez */
+  const genCuadre = async (r, entregar) => {
+    const { pdfCuadre } = await import("../lib/pdfDocs.js");
+    const { reenvios, fuera } = splitReenvios(r.reenvios);
+    await pdfCuadre(ruta(r), cuadreGuardado(r), nombre("cuadre", r), reenvios, fuera, entregar);
   };
 
-  const pdfDev = async (r) => {
-    try {
-      const { pdfDevolucion } = await import("../lib/pdfDocs.js");
-      const rs = new Map((r.facturas || []).map((f) => [String(f.numero), f.razon_social]));
-      const devs = r.devoluciones.map((d) => ({ fecha: d.fecha, placa: r.placa, cliente: rs.get(String(d.factura)) || d.cliente, factura: d.factura, asesor: d.asesor,
-        causal: d.causal, codigoProducto: d.codigo_producto, descripcion: d.descripcion, cantidad: d.cantidad, valor: d.valor }));
-      await pdfDevolucion(ruta(r), devs, `devolucion_${r.placa || "ruta"}_${r.fecha || ""}`);
-    } catch (e) { toast("No se pudo generar el PDF: " + (e.message || e), "error"); }
+  const genDev = async (r, entregar) => {
+    const { pdfDevolucion } = await import("../lib/pdfDocs.js");
+    const rs = new Map((r.facturas || []).map((f) => [String(f.numero), f.razon_social]));
+    const devs = r.devoluciones.map((d) => ({ fecha: d.fecha, placa: r.placa, cliente: rs.get(String(d.factura)) || d.cliente, factura: d.factura, asesor: d.asesor,
+      causal: d.causal, codigoProducto: d.codigo_producto, descripcion: d.descripcion, cantidad: d.cantidad, valor: d.valor }));
+    await pdfDevolucion(ruta(r), devs, nombre("devolucion", r), entregar);
   };
+
+  /* Comprobantes guardados en el servidor. Si es la ruta que está en este equipo, se suman los que aún no se han subido
+     (las fotos solo suben al terminar la ruta). */
+  const comprobantes = async (r) => {
+    const f = await auxApi.rutaFotos(usuario, pin, r.id);
+    let facturas = f.facturas.map(facturaDeFotos);
+    let fuera = f.fuera.map(normFuera);
+    if (state.route.rutaId === r.id) {
+      const unir = (servidor, locales) => {
+        const nums = new Set(locales.map((x) => String(x.numero)));
+        return [...locales, ...servidor.filter((x) => !nums.has(String(x.numero)))];
+      };
+      facturas = unir(facturas, state.facturas.filter((x) => fotosPago(x.transferenciaFoto).length)
+        .map((x) => ({ ...x, saldo: facturaSaldoAPagar(x, state.devoluciones) })));
+      fuera = unir(fuera, (state.fueraPicking || []).filter((x) => fotosPago(x.comprobante).length));
+    }
+    return itemsTransferencias(facturas, fuera, r.fecha);
+  };
+
+  /* Devuelve false si la ruta no tiene comprobantes */
+  const genTransf = async (r, entregar) => {
+    const items = await comprobantes(r);
+    if (!items.length) return false;
+    const { pdfTransferencias } = await import("../lib/pdfDocs.js");
+    await pdfTransferencias(ruta(r), items, nombre("transferencias", r), entregar);
+    return true;
+  };
+
+  const generar = async (tipo, tarea) => {
+    setGenerando(tipo);
+    try { await tarea(); }
+    catch (e) {
+      console.error(e);
+      const m = String(e.message || e);
+      toast(/aux_ruta_fotos/.test(m) ? "Falta actualizar la base de datos (ejecutar supabase/schema.sql) para descargar las transferencias" : "No se pudo generar el PDF: " + m, "error");
+    } finally { setGenerando(""); }
+  };
+
+  const bajarTransf = (r) => generar("transferencias", async () => {
+    if (!(await genTransf(r))) toast("Esta ruta no tiene fotos de comprobantes de transferencia", "error");
+  });
+
+  /* Cuadre + devolución + transferencias (los que tenga la ruta) en una sola entrega */
+  const bajarTodos = (r) => generar("todos", async () => {
+    const archivos = [];
+    const juntar = (pdf, n) => { archivos.push(archivoPdf(pdf, n)); };
+    await genCuadre(r, juntar);
+    if ((r.devoluciones || []).length) await genDev(r, juntar);
+    // si fallan las fotos (sin internet, base de datos sin actualizar) se entregan igual los demás y se avisa
+    let conFotos = false, fallo = null;
+    try { conFotos = await genTransf(r, juntar); } catch (e) { fallo = e; }
+    await entregarArchivos(archivos, nombre("ruta", r));
+    if (fallo) throw fallo;
+    if (!conFotos) toast("Esta ruta no tiene fotos de transferencia: se generaron los demás PDF");
+  });
 
   return (
     <div className="panel">
@@ -79,8 +137,10 @@ export default function Historial() {
             {open && (
               <div style={{ marginTop: 10 }}>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
-                  <button className="btn btn-xs btn-primary" onClick={() => pdfCuadre(r)}>📄 PDF cuadre</button>
-                  {(r.devoluciones || []).length > 0 && <button className="btn btn-xs btn-primary" onClick={() => pdfDev(r)}>📄 PDF devolución</button>}
+                  <button className="btn btn-xs btn-primary" disabled={!!generando} onClick={() => generar("cuadre", () => genCuadre(r))}>{generando === "cuadre" ? "Generando..." : "📄 PDF cuadre"}</button>
+                  {(r.devoluciones || []).length > 0 && <button className="btn btn-xs btn-primary" disabled={!!generando} onClick={() => generar("devolucion", () => genDev(r))}>{generando === "devolucion" ? "Generando..." : "📄 PDF devolución"}</button>}
+                  <button className="btn btn-xs btn-primary" disabled={!!generando} onClick={() => bajarTransf(r)}>{generando === "transferencias" ? "Generando..." : "📎 PDF transferencias"}</button>
+                  <button className="btn btn-xs btn-outline" disabled={!!generando} onClick={() => bajarTodos(r)}>{generando === "todos" ? "Generando..." : "⬇️ Descargar todos los PDF"}</button>
                 </div>
 
                 <h4 style={{ margin: "8px 0 4px" }}>Cuadre</h4>

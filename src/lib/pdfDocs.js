@@ -5,6 +5,9 @@ import { CUADRE_BUCKETS } from "./constants.js";
 import { money, normReenvio, normFuera } from "./utils.js";
 import { entregarPdf } from "./descarga.js";
 
+/* Cada generador recibe al final "entregar(pdf, nombre)": por defecto descarga/comparte el archivo;
+   el Historial lo cambia para juntar varios PDF y entregarlos todos a la vez. */
+
 /* Cuadre de ruta con el formato de la plantilla "Cuadre de Ruta - Liconsumar del Magdalena" en tamaño carta (mm).
    A diferencia de la plantilla, TODOS los conceptos llevan su cantidad de facturas (Dev. parciales, Descuentos,
    Retenciones, Mixta Transf., Mixta Efectivo y Efectivo): la plantilla compartía una sola casilla para las tres últimas
@@ -12,7 +15,7 @@ import { entregarPdf } from "./descarga.js";
    cuadre = { buckets: { [concepto]: { count, valor } }, valorTotalPlanilla, ctaTotalFacturas, totalEfectivo, totalALegalizar }
    route  = { auxiliar, conductor, placa, fecha, planilla }
    reenvios = facturas de reenvío registradas (solo se listan en la NOTA, no afectan ningún total) */
-export async function pdfCuadre(route, cuadre, nombreArchivo, reenvios = [], fueraPicking = []) {
+export async function pdfCuadre(route, cuadre, nombreArchivo, reenvios = [], fueraPicking = [], entregar = entregarPdf) {
   const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "letter" });
   const LINE = 0.32;
@@ -211,14 +214,14 @@ export async function pdfCuadre(route, cuadre, nombreArchivo, reenvios = [], fue
     pdf.text(t, x + sw / 2, y + 5, { align: "center", baseline: "middle" });
   });
 
-  return entregarPdf(pdf, nombreArchivo || `cuadre_${route.placa || "ruta"}_${route.fecha || ""}`);
+  return entregar(pdf, nombreArchivo || `cuadre_${route.placa || "ruta"}_${route.fecha || ""}`);
 }
 
 /* Formato "DEVOLUCION DE PEDIDOS" (F-GL-001), A4 horizontal, igual a plantilla_devolucion_pedidos_liconsumar.html.
    Todas las casillas se ajustan al texto: si no cabe, se parte en varias líneas y la fila crece.
    devoluciones = [{ fecha, placa, cliente, factura, asesor, causal, codigoProducto, descripcion, cantidad, valor, firma }]
    route = { auxiliar, conductor, placa, fecha, planilla } */
-export async function pdfDevolucion(route, devoluciones, nombreArchivo) {
+export async function pdfDevolucion(route, devoluciones, nombreArchivo, entregar = entregarPdf) {
   const { jsPDF } = await import("jspdf");
   const autoTable = (await import("jspdf-autotable")).default;
   const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
@@ -334,7 +337,7 @@ export async function pdfDevolucion(route, devoluciones, nombreArchivo) {
   pdf.rect(X + W / 2, fin, W / 2, hS);
   pdf.text("FIRMA RESPONSABLE DE RECIBO", X + W / 4, fin + hS - 3, { align: "center" });
   lq.forEach((l, i) => pdf.text(l, X + W * 0.75, fin + hS - 3 - (lq.length - 1 - i) * 4.4, { align: "center" }));
-  return entregarPdf(pdf, nombreArchivo || `devolucion_${route.placa || "ruta"}_${route.fecha || ""}`);
+  return entregar(pdf, nombreArchivo || `devolucion_${route.placa || "ruta"}_${route.fecha || ""}`);
 }
 
 /* PDF con todos los comprobantes de transferencia de la ruta: una página carta por imagen,
@@ -351,7 +354,7 @@ async function aDataUrl(src) {
   });
 }
 
-export async function pdfTransferencias(route, items, nombreArchivo) {
+export async function pdfTransferencias(route, items, nombreArchivo, entregar = entregarPdf) {
   const { jsPDF } = await import("jspdf");
   const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "letter" });
   const W = pdf.internal.pageSize.getWidth();
@@ -408,5 +411,5 @@ export async function pdfTransferencias(route, items, nombreArchivo) {
     pdf.setFont("helvetica", "normal"); pdf.setFontSize(11);
     lin.forEach((t) => { pdf.text(t, M + 3, y); y += 5; });
   }
-  return entregarPdf(pdf, nombreArchivo || `transferencias_${route.placa || "ruta"}_${route.fecha || ""}`);
+  return entregar(pdf, nombreArchivo || `transferencias_${route.placa || "ruta"}_${route.fecha || ""}`);
 }
