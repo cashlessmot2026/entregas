@@ -16,6 +16,7 @@ import Clientes from "./sections/Clientes.jsx";
 import Productos from "./sections/Productos.jsx";
 import CalcEfectivo from "./sections/CalcEfectivo.jsx";
 import Historial from "./sections/Historial.jsx";
+import FacturasReenvio from "./sections/FacturasReenvio.jsx";
 import Chat from "./sections/Chat.jsx";
 import { iniciarChat, detenerChat, useChat, totalNoLeidos } from "./lib/chat.js";
 import { esApp } from "./lib/descarga.js";
@@ -326,6 +327,7 @@ export default function App() {
         {current.id === "historial" && <Historial />}
         {current.id === "mapas" && <Suspense fallback={<div className="empty">Cargando mapas...</div>}><Mapas /></Suspense>}
         {current.id === "chat" && <Chat />}
+        {current.id === "reenvios" && <FacturasReenvio onNavigate={navigate} />}
         </ErrorBoundary>
       </main>
 

@@ -115,7 +115,9 @@ create table if not exists public.facturas (
 alter table public.facturas add column if not exists razon_social text;
 alter table public.facturas add column if not exists cantidad_inv numeric(14,2);
 alter table public.facturas add column if not exists valor_neto   numeric(14,2);
+alter table public.facturas add column if not exists reenvio_at   timestamptz; -- desde cuándo está en Reenvío
 create index if not exists facturas_ruta_idx    on public.facturas (ruta_id);
+create index if not exists facturas_numero_idx  on public.facturas (numero_factura);
 create index if not exists facturas_cliente_idx on public.facturas (public.norm_txt(cliente));
 
 -- ---------------------------------------------------------------------
@@ -1181,6 +1183,102 @@ begin
 end
 $cron$;
 
+-- =====================================================================
+--  FACTURAS DE REENVÍO (pestaña del auxiliar): las de todos los auxiliares, para que otro las tome
+-- =====================================================================
+-- reenvio_at = cuándo quedó en estado Reenvío. A los 4 días sale del listado (la factura no se borra).
+create or replace function public._factura_reenvio_at() returns trigger
+language plpgsql as $$
+begin
+  new.reenvio_at := case when new.estado_entrega = 'Reenvío' then coalesce(new.reenvio_at, now()) end;
+  return new;
+end $$;
+-- facturas que ya estaban en Reenvío antes de esta versión (va antes de crear el disparador)
+update public.facturas f set reenvio_at = coalesce(f.entregada_at, r.fecha::timestamptz, f.created_at)
+from public.rutas r where r.id = f.ruta_id and f.estado_entrega = 'Reenvío' and f.reenvio_at is null;
+drop trigger if exists facturas_reenvio_at on public.facturas;
+create trigger facturas_reenvio_at before insert or update on public.facturas
+  for each row execute function public._factura_reenvio_at();
+
+-- Disponible = en Reenvío hace 4 días o menos y sin una copia más nueva en otra ruta
+-- (porque otro auxiliar la tomó o porque el administrador la volvió a cargar)
+create or replace function public._reenvio_disponible(f public.facturas) returns boolean
+language sql stable set search_path = public as $$
+  select f.estado_entrega = 'Reenvío' and f.reenvio_at >= now() - interval '4 days'
+    and not exists (select 1 from public.facturas n
+                    where n.numero_factura = f.numero_factura and n.ruta_id <> f.ruta_id and n.created_at > f.created_at)
+$$;
+
+create or replace function public.aux_reenvios_disponibles(p_usuario text, p_pin text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare a public.auxiliares;
+begin
+  a := public._check_aux(p_usuario, p_pin);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'ruta_id', f.ruta_id, 'numero', f.numero_factura, 'fecha', r.fecha, 'planilla', r.planilla, 'placa', r.placa,
+      'auxiliar', coalesce(x.nombre, r.conductor), 'mia', r.auxiliar_id is not distinct from a.id,
+      'cliente', f.cliente, 'razon_social', f.razon_social, 'sucursal', f.sucursal_despacho, 'vendedor', f.vendedor,
+      'direccion', f.direccion, 'barrio', f.barrio, 'ciudad', f.ciudad, 'telefono', f.telefono,
+      'cantidad_inv', f.cantidad_inv, 'valor', coalesce(nullif(f.valor_factura, 0), f.valor_neto, 0),
+      'observaciones', f.observaciones, 'obsequio', f.obsequio, 'obsequio_detalle', f.obsequio_detalle,
+      'lat', coalesce(g.lat, f.lat), 'lng', coalesce(g.lng, f.lng),
+      'reenvio_at', f.reenvio_at, 'vence_at', f.reenvio_at + interval '4 days'
+    ) order by f.reenvio_at desc, f.numero_factura)
+    from public.facturas f
+    join public.rutas r on r.id = f.ruta_id
+    left join public.auxiliares x on x.id = r.auxiliar_id
+    left join public.clientes_gps g on g.nombre_norm = public.norm_txt(f.cliente)
+    where f.estado_entrega = 'Reenvío' and public._reenvio_disponible(f)
+  ), '[]'::jsonb);
+end $$;
+
+-- El auxiliar toma una factura de reenvío: se crea en su ruta como pendiente, solo con los datos de la factura.
+-- La original sigue en la ruta de quien la dejó en Reenvío (su cuadre no cambia).
+create or replace function public.aux_tomar_reenvio(p_usuario text, p_pin text, p_ruta_origen uuid, p_numero text, p_ruta_destino uuid)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare a public.auxiliares; d public.rutas; f public.facturas; v_nota text;
+begin
+  a := public._check_aux(p_usuario, p_pin);
+  select * into d from public.rutas where id = p_ruta_destino and auxiliar_id = a.id;
+  if d.id is null then raise exception 'No tienes una ruta asignada para anexar la factura'; end if;
+  if d.estado = 'cerrada' then raise exception 'Tu ruta está terminada. Reábrela para poder anexar facturas'; end if;
+
+  -- si dos auxiliares la toman al mismo tiempo, el segundo espera aquí y luego ve que ya no está disponible
+  perform pg_advisory_xact_lock(hashtext('reenvio:' || p_numero));
+  if exists (select 1 from public.facturas where ruta_id = d.id and numero_factura = p_numero) then
+    raise exception 'La factura % ya está en tu ruta', p_numero;
+  end if;
+  select * into f from public.facturas where ruta_id = p_ruta_origen and numero_factura = p_numero;
+  if f.id is null or not public._reenvio_disponible(f) then
+    raise exception 'La factura % ya no está disponible: otro auxiliar la tomó o salió del listado', p_numero;
+  end if;
+
+  select 'REENVÍO de ' || coalesce(x.nombre, r.conductor, '-') || ' (planilla ' || coalesce(nullif(r.planilla, ''), '-')
+         || coalesce(', ' || to_char(r.fecha, 'DD/MM/YYYY'), '') || ')'
+         || coalesce('. ' || nullif(trim(f.observaciones), ''), '')
+  into v_nota
+  from public.rutas r left join public.auxiliares x on x.id = r.auxiliar_id where r.id = f.ruta_id;
+
+  insert into public.facturas (ruta_id, created_at, numero_factura, fecha, planilla, sucursal_despacho, cliente, vendedor,
+    direccion, barrio, ciudad, telefono, razon_social, cantidad_inv, valor_neto, valor_factura, observaciones, obsequio, obsequio_detalle)
+  values (d.id, clock_timestamp(), f.numero_factura, d.fecha, d.planilla, f.sucursal_despacho, f.cliente, f.vendedor,
+    f.direccion, f.barrio, f.ciudad, f.telefono, f.razon_social, f.cantidad_inv, f.valor_neto,
+    coalesce(nullif(f.valor_factura, 0), f.valor_neto, 0), v_nota, f.obsequio, f.obsequio_detalle)
+  returning * into f;
+
+  -- mismo formato de las facturas de aux_rutas
+  return (select jsonb_build_object(
+    'numero', f.numero_factura, 'fecha', f.fecha, 'planilla', f.planilla, 'sucursal', f.sucursal_despacho,
+    'cliente', f.cliente, 'vendedor', f.vendedor, 'direccion', f.direccion, 'barrio', f.barrio, 'ciudad', f.ciudad,
+    'telefono', f.telefono, 'ref_lat', g.lat, 'ref_lng', g.lng, 'razon_social', f.razon_social,
+    'cantidad_inv', f.cantidad_inv, 'valor_neto', f.valor_neto, 'valor_factura', f.valor_factura,
+    'estado_entrega', f.estado_entrega, 'confirmada', f.confirmada, 'observaciones', f.observaciones,
+    'obsequio', f.obsequio, 'obsequio_detalle', f.obsequio_detalle)
+  from (select 1) u left join public.clientes_gps g on g.nombre_norm = public.norm_txt(f.cliente));
+end $$;
+
 grant execute on function
   public.admin_login(text),
   public.admin_cambiar_pass(text, text),
@@ -1199,6 +1297,8 @@ grant execute on function
   public.aux_rutas(text, text),
   public.aux_historial(text, text, int),
   public.aux_guardar_ruta(text, text, jsonb, boolean),
+  public.aux_reenvios_disponibles(text, text),
+  public.aux_tomar_reenvio(text, text, uuid, text, uuid),
   public.aux_ubicacion(text, text, text, text, double precision, double precision, numeric, numeric),
   public.admin_ubicaciones(text, int),
   public.admin_auxiliar_detalle(text, uuid),

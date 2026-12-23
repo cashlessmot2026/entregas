@@ -219,7 +219,7 @@ function createActions(set, get) {
     reabrirRuta() {
       set((s) => ({ ...s, route: { ...s.route, terminada: false, terminadaAt: "", reabrir: true, dirty: true } }));
     },
-    /* agrega las facturas nuevas que el admin haya subido después a la misma ruta */
+    /* agrega las facturas nuevas de la misma ruta: las que el admin subió después o las tomadas de reenvío */
     mergeAsignada(r) {
       const existentes = new Set(get().facturas.map((f) => String(f.numero)));
       const nuevas = (r.facturas || []).filter((rf) => !existentes.has(String(rf.numero)));
@@ -248,12 +248,7 @@ function createActions(set, get) {
       if (!nuevas.length) return 0;
       set((s) => ({
         ...s,
-        facturas: [...s.facturas, ...nuevas.map((rf) => migrateFactura({
-          id: uid("fac"), numero: rf.numero, fecha: rf.fecha || r.fecha || "", sucursal: rf.sucursal || "",
-          planilla: rf.planilla || r.planilla || "", cliente: rf.cliente || rf.sucursal || "", vendedor: (rf.vendedor || "").toUpperCase(),
-          direccion: rf.direccion || "", telefono: rf.telefono || "", refLat: rf.ref_lat, refLng: rf.ref_lng,
-          razonSocial: rf.razon_social || "", cantidadInv: rf.cantidad_inv, valorNeto: rf.valor_neto, valorFactura: rf.valor_factura
-        }))]
+        facturas: [...s.facturas, ...nuevas.map((rf) => facturaDeServidor(rf, r))]
       }));
       return nuevas.length;
     },

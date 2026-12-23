@@ -69,6 +69,10 @@ export const auxApi = {
   login: (usuario, pin) => rpc("aux_login", { p_usuario: usuario, p_pin: pin }),
   rutas: (usuario, pin) => rpc("aux_rutas", { p_usuario: usuario, p_pin: pin }),
   historial: (usuario, pin) => rpc("aux_historial", { p_usuario: usuario, p_pin: pin, p_limit: 120 }),
+  reenviosDisponibles: (usuario, pin) => rpc("aux_reenvios_disponibles", { p_usuario: usuario, p_pin: pin }),
+  tomarReenvio: (usuario, pin, rutaOrigen, numero, rutaDestino) => rpc("aux_tomar_reenvio", {
+    p_usuario: usuario, p_pin: pin, p_ruta_origen: rutaOrigen, p_numero: numero, p_ruta_destino: rutaDestino
+  }),
   clientesGps: (usuario, pin) => rpc("aux_clientes_gps", { p_usuario: usuario, p_pin: pin }),
   guardarGpsCliente: (usuario, pin, g) => rpc("aux_guardar_gps_cliente", {
     p_usuario: usuario, p_pin: pin, p_nombre: g.nombre, p_lat: g.lat, p_lng: g.lng, p_direccion: g.direccion || null

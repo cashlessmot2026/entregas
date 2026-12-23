@@ -56,5 +56,6 @@ export const SECTIONS = [
   { id: "efectivo", icon: "💵", label: "7. Calculadora de efectivo", title: "Calculadora de efectivo" },
   { id: "historial", icon: "🗂️", label: "8. Historial de rutas", title: "Historial de mis rutas" },
   { id: "mapas", icon: "🗺️", label: "9. Mapas de clientes", title: "Mapas de clientes (GPS)" },
-  { id: "chat", icon: "💬", label: "10. Chat de conductores", title: "Chat de conductores" }
+  { id: "chat", icon: "💬", label: "10. Chat de conductores", title: "Chat de conductores" },
+  { id: "reenvios", icon: "🔁", label: "11. Facturas de reenvío", title: "Facturas de reenvío" }
 ];
