@@ -39,6 +39,8 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (req.mode === "navigate") {
+    // la página de vendedores no puede guardarse como la copia offline de la app: va siempre a la red
+    if (url.pathname.includes("/vendedores")) return;
     event.respondWith(
       fetch(req)
         .then((res) => {

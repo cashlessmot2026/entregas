@@ -30,6 +30,8 @@ export default defineConfig({
     target: "es2019",
     chunkSizeWarningLimit: 900,
     rollupOptions: {
+      // app principal y página de vendedores (enlace /vendedores/)
+      input: { index: "index.html", vendedores: "vendedores/index.html" },
       output: {
         manualChunks: {
           react: ["react", "react-dom"]

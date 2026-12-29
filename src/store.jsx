@@ -86,7 +86,7 @@ function facturaDeServidor(rf, r) {
     saldoFavor: rf.saldo_favor, formaPago: rf.forma_pago || "", mixtoTransferencia: rf.mixto_transferencia, mixtoEfectivo: rf.mixto_efectivo,
     estado: rf.estado_entrega || "OK", causal: rf.causal || "", observaciones: rf.observaciones || "", confirmada: !!rf.confirmada,
     obsequio: !!rf.obsequio, obsequioDetalle: rf.obsequio_detalle || "", lat: rf.lat, lng: rf.lng,
-    entregadaAt: rf.entregada_at || null, firma: rf.firma_digital || null
+    entregadaAt: rf.entregada_at || null, firma: rf.firma_digital || null, comprobanteServidor: !!rf.tiene_comprobante
   });
 }
 
@@ -279,6 +279,20 @@ function createActions(set, get) {
         facturas: [...s.facturas, ...nuevas.map((rf) => facturaDeServidor(rf, r))]
       }));
       return nuevas.length;
+    },
+    /* Facturas que el administrador quitó de esta ruta. Si aquí ya se entregó una (sin internet), se conserva:
+       el servidor también acepta esa entrega. */
+    quitarFacturas(numeros) {
+      const nums = new Set((numeros || []).map(String));
+      const fuera = (f) => nums.has(String(f.numero)) && (!f.confirmada || f.estado === "Reenvío");
+      const n = get().facturas.filter(fuera).length;
+      if (n) {
+        set((s) => {
+          const ids = new Set(s.facturas.filter(fuera).map((f) => f.id));
+          return { ...s, facturas: s.facturas.filter((f) => !ids.has(f.id)), devoluciones: s.devoluciones.filter((d) => !ids.has(d.facturaId)) };
+        });
+      }
+      return n;
     },
     setRutaId(id) {
       set((s) => (s.route.rutaId ? s : { ...s, route: { ...s.route, rutaId: id } }));

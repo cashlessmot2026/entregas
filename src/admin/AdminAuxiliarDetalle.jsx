@@ -1,4 +1,4 @@
-import { fotosPago, normReenvio, normFuera, splitReenvios } from "../lib/utils.js";
+import { faltaComprobante, fotosPago, normReenvio, normFuera, splitReenvios } from "../lib/utils.js";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { adminApi } from "../lib/supabase.js";
 import { CUADRE_BUCKETS } from "../lib/constants.js";
@@ -182,7 +182,9 @@ export default function AdminAuxiliarDetalle({ pass, aux, onBack, toast }) {
                               <td><span className={"bdg " + (BADGE[estadoFactura(f)] || "b-gray")}>{estadoFactura(f)}</span></td>
                               <td>{fmtMoney(f.valor)}</td><td>{f.confirmada ? fmtMoney(f.valor_pagado) : "—"}</td><td>{f.forma_pago || "—"}</td>
                               <td>{f.confirmada ? fmtHora(f.entregada_at) : "—"}</td>
-                              <td>{f.tiene_firma ? "✍️" : ""}{f.tiene_comprobante ? " 🧾" : ""}</td>
+                              <td>{f.tiene_firma ? "✍️" : ""}{f.tiene_comprobante ? " 🧾" : ""}
+                                {/* las fotos suben al terminar la ruta: antes no se puede saber si falta */}
+                                {r.estado === "cerrada" && faltaComprobante({ formaPago: f.forma_pago, estado: f.estado, enServidor: f.tiene_comprobante }) && <span className="punto-comp" title="Falta el comprobante de pago"><i />Sin comprobante</span>}</td>
                             </tr>))}</tbody>
                         </table></div>
                         {fotos[r.id] && (

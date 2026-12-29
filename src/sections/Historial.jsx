@@ -5,7 +5,8 @@ import { CUADRE_BUCKETS } from "../lib/constants.js";
 import { cuadreGuardado, facturaSaldoAPagar } from "../lib/calc.js";
 import { archivoPdf, entregarArchivos } from "../lib/descarga.js";
 import { facturaDeFotos, itemsTransferencias } from "../lib/transferencias.js";
-import { fotosPago, money, normFuera, splitReenvios } from "../lib/utils.js";
+import { faltaComprobante, fotosPago, money, normFuera, splitReenvios } from "../lib/utils.js";
+import { PuntoComprobante } from "./FacturaCard.jsx";
 
 const BADGE = { OK: "badge-ok", "Dev Parcial": "badge-warn", "Dev Total": "badge-danger", "Reenvío": "badge-warn" };
 const hora = (iso) => (iso ? new Date(iso).toLocaleString("es-CO", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
@@ -164,7 +165,7 @@ export default function Historial() {
                           <tr key={f.numero}>
                             <td>#{f.numero}{f.obsequio && " 🎁"}</td><td>{f.cliente || "-"}</td>
                             <td><span className={"badge " + (BADGE[est] || "")}>{est}</span></td>
-                            <td>{money(f.valor)}</td><td>{f.confirmada ? money(f.valor_pagado) : "—"}</td><td>{f.forma_pago || "—"}</td><td>{f.confirmada ? hora(f.entregada_at) : "—"}</td>
+                            <td>{money(f.valor)}</td><td>{f.confirmada ? money(f.valor_pagado) : "—"}</td><td>{f.forma_pago || "—"}{r.estado === "cerrada" && f.tiene_comprobante === false && faltaComprobante({ formaPago: f.forma_pago, estado: f.estado }) && <> <PuntoComprobante /></>}</td><td>{f.confirmada ? hora(f.entregada_at) : "—"}</td>
                           </tr>
                         );
                       })}

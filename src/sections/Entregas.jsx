@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useDeferredValue } from "react";
 import { useStore } from "../store.jsx";
-import { normText, money, getPosition } from "../lib/utils.js";
+import { normText, money, getPosition, faltaComprobante } from "../lib/utils.js";
 import { facturaSaldoAPagar } from "../lib/calc.js";
 import { useClientesGps, gpsDeCliente } from "../lib/gpsClientes.js";
 import FacturaCard, { FacturaPopup } from "./FacturaCard.jsx";
@@ -11,6 +11,8 @@ const ENTREGA_CHIPS = [
   { v: "PENDIENTES", label: "Pendientes" },
   { v: "ENTREGADAS", label: "Entregadas" }
 ];
+
+const sinComp = (f) => faltaComprobante({ formaPago: f.formaPago, estado: f.estado, foto: f.transferenciaFoto, enServidor: f.comprobanteServidor });
 
 /* Distancia en metros entre dos puntos GPS (fórmula de Haversine) */
 function distancia(a, b) {
@@ -112,6 +114,7 @@ export default function Entregas({ filtro, setFiltro }) {
     if (filtro.estado !== "TODOS") l = l.filter((f) => f.estado === filtro.estado);
     if (filtro.entrega === "PENDIENTES") l = l.filter((f) => !f.confirmada);
     if (filtro.entrega === "ENTREGADAS") l = l.filter((f) => f.confirmada);
+    if (filtro.entrega === "SIN_COMPROBANTE") l = l.filter(sinComp);
     if (filtro.cliente !== "TODOS") l = l.filter((f) => normText(f.cliente) === normText(filtro.cliente));
     if (filtro.vendedor !== "TODOS") l = l.filter((f) => f.vendedor === filtro.vendedor);
     const term = normText(busqueda);
@@ -125,6 +128,8 @@ export default function Entregas({ filtro, setFiltro }) {
   }, [ordenado, filtro, busqueda]);
 
   const totalLista = useMemo(() => lista.reduce((s, f) => s + facturaSaldoAPagar(f, devoluciones), 0), [lista, devoluciones]);
+
+  const nSinComp = useMemo(() => facturas.filter(sinComp).length, [facturas]);
 
   const set = (patch) => setFiltro((f) => ({ ...f, ...patch }));
   const abrir = useCallback((id) => setAbierta(id), []);
@@ -174,6 +179,9 @@ export default function Entregas({ filtro, setFiltro }) {
             {ENTREGA_CHIPS.map((c) => (
               <span key={c.v} className={"chip" + (filtro.entrega === c.v ? " active" : "")} onClick={() => set({ entrega: c.v })}>{c.label}</span>
             ))}
+            {(nSinComp > 0 || filtro.entrega === "SIN_COMPROBANTE") && (
+              <span className={"chip" + (filtro.entrega === "SIN_COMPROBANTE" ? " active" : "")} onClick={() => set({ entrega: "SIN_COMPROBANTE" })}><span className="punto-comp"><i /></span> Sin comprobante ({nSinComp})</span>
+            )}
           </div>
           <div className="chip-group">
             <span className={"chip" + (modoOrden === "cerca" ? " active" : "")} onClick={() => cambiarOrden("cerca")}>🧭 Por cercanía</span>

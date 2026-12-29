@@ -61,8 +61,28 @@ export const adminApi = {
     p_valor: Number(p.valorUnitario) || 0, p_barras: p.codigoBarras || ""
   }),
   eliminarProducto: (pass, codigo) => rpc("admin_eliminar_producto", { p_pass: pass, p_codigo: codigo }),
-  importarProductos: (pass, items) => rpc("admin_importar_productos", { p_pass: pass, p_items: items })
+  importarProductos: (pass, items) => rpc("admin_importar_productos", { p_pass: pass, p_items: items }),
+  reenvios: (pass, desde, hasta) => rpc("admin_reenvios", { p_pass: pass, p_desde: desde || null, p_hasta: hasta || null }),
+  reenvioHistorial: (pass, numero) => rpc("admin_reenvio_historial", { p_pass: pass, p_numero: numero }),
+  rutasAbiertas: (pass) => rpc("admin_rutas_abiertas", { p_pass: pass }),
+  asignarReenvio: (pass, numero, rutaDestino, reasignar) => rpc("admin_asignar_reenvio", {
+    p_pass: pass, p_numero: numero, p_ruta_destino: rutaDestino, p_reasignar: !!reasignar
+  }),
+  quitarFactura: (pass, rutaId, numero) => rpc("admin_quitar_factura", { p_pass: pass, p_ruta_id: rutaId, p_numero: numero }),
+  listarVendedores: (pass) => rpc("admin_listar_vendedores", { p_pass: pass }),
+  guardarVendedor: (pass, v) => rpc("admin_guardar_vendedor", { p_pass: pass, p_id: v.id, p_usuario: v.usuario, p_pin: v.pin || "", p_activo: v.activo !== false }),
+  generarPinesVendedores: (pass) => rpc("admin_generar_pines_vendedores", { p_pass: pass })
 };
+
+/* ---------------- VENDEDOR (solo lectura de sus facturas) ---------------- */
+export const vendApi = {
+  login: (usuario, pin) => rpc("vend_login", { p_usuario: usuario, p_pin: pin }),
+  rutas: (usuario, pin, f) => rpc("vend_rutas", { p_usuario: usuario, p_pin: pin, p_desde: f.desde || null, p_hasta: f.hasta || null, p_buscar: f.buscar || "" }),
+  factura: (usuario, pin, rutaId, numero) => rpc("vend_factura", { p_usuario: usuario, p_pin: pin, p_ruta_id: rutaId, p_numero: numero })
+};
+
+/* La función existe en schema.sql pero todavía no se ha ejecutado en Supabase */
+export const faltaSql = (e) => /could not find the function|schema cache/i.test((e && e.message) || "");
 
 /* ---------------- AUXILIAR ---------------- */
 export const auxApi = {

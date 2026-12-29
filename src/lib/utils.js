@@ -90,6 +90,12 @@ export function fotosPago(v) {
   if (s.startsWith("[")) { try { const a = JSON.parse(s); return Array.isArray(a) ? a.filter(Boolean) : []; } catch { return []; } }
   return [s];
 }
+/* Transferencia o Mixta sin comprobante cargado: se marca con un punto rojo.
+   enServidor = el comprobante ya se subió (este equipo puede no tener la foto). En Dev Total y Reenvío no hay pago. */
+export function faltaComprobante({ formaPago, estado, foto, enServidor }) {
+  return (formaPago === "Transferencia" || String(formaPago || "").startsWith("Mixta"))
+    && estado !== "Dev Total" && estado !== "Reenvío" && !enServidor && !fotosPago(foto).length;
+}
 export function empaquetarFotos(lista) {
   const l = (lista || []).filter(Boolean);
   if (!l.length) return null;

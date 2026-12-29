@@ -2,6 +2,9 @@
 export const SUPABASE_URL = "https://ufhnijlxtvuonxchdwdx.supabase.co";
 export const SUPABASE_ANON_KEY = "sb_publishable_L5YE091q91pR7nbiR3Vb5Q_fAFq06mI"; // llave pública (publishable)
 
+/* Enlace que se comparte a los vendedores (página vendedores/index.html) */
+export const ENLACE_VENDEDORES = "https://entregas-inky.vercel.app/vendedores/";
+
 /* ---------- CAUSALES DE DEVOLUCION ---------- */
 export const CAUSALES = [
   "1. Sin dinero", "2. Error de digitación", "3. Error de despacho", "4. No hizo pedido",

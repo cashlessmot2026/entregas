@@ -92,14 +92,23 @@ export default function App() {
     s = stateRef.current;
     if (s.route.rutaId !== id) return;
     const r = rutas.find((x) => x.id === id);
+    if (r && actions.quitarFacturas(r.quitadas)) {
+      await new Promise((ok) => setTimeout(ok, 50)); // espera a que stateRef quede sin ellas
+      s = stateRef.current;
+    }
     if (r && r.actualizado_at && r.actualizado_at !== s.route.syncedAt && r.actualizado_at !== subidasAqui.get(id)) {
       actions.fusionarServidor(r);
       await new Promise((ok) => setTimeout(ok, 50)); // espera a que stateRef tenga la fusión
       s = stateRef.current;
     }
+    // facturas que el administrador le agregó mientras aquí había cambios sin subir
+    if (r && !s.route.terminada) {
+      const n = actions.mergeAsignada(r);
+      if (n) toast(n + " factura(s) nueva(s) agregadas a tu ruta", "success");
+    }
     const res = await sincronizarAvance(buildRutaSnapshot(s, { cerrar: !!s.route.terminada }));
     if (res) actions.setSync({ dirty: false, ...(res.actualizado_at ? { syncedAt: res.actualizado_at } : {}), ...(res.reabierta ? { reabrir: false } : {}) });
-  }, [actions]);
+  }, [actions, toast]);
 
   /* Trae la ruta que el administrador le asignó al auxiliar (por su nombre en el archivo) */
   const buscarRutaAsignada = useCallback(async (manual = false) => {
@@ -147,6 +156,8 @@ export default function App() {
         // 1) lo que quedó en cola sin subir (ruta terminada sin internet) se sube ANTES de traer nada del servidor
         await syncPending();
         if ((await getPending()).length) return;
+        const quitadas = actions.quitarFacturas(local.quitadas);
+        if (quitadas) toast(quitadas + " factura(s) retiradas de tu ruta por el administrador", "info");
         // 2) hay cambios sin subir en este equipo (o es el estado de una versión anterior, que no lo marcaba):
         //    manda lo de aquí, pero antes se recupera lo que otro equipo haya confirmado para no borrarlo.
         //    Una ruta recién cargada y sin tocar (dirty = false) NO se sube: su copia puede estar vieja.

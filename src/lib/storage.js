@@ -94,6 +94,7 @@ export function migrateFactura(f) {
     mixtoTransferencia: num(f.mixtoTransferencia),
     mixtoEfectivo: num(f.mixtoEfectivo),
     transferenciaFoto: f.transferenciaFoto || null,
+    comprobanteServidor: !!f.comprobanteServidor, // ya hay comprobante guardado en el servidor
     razonSocial: f.razonSocial || "",
     cantidadInv: num(f.cantidadInv),
     valorNeto: num(f.valorNeto),

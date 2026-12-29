@@ -14,7 +14,7 @@ function Linea({ k, v }) {
 }
 
 /* Ventana con todo el detalle de una factura */
-function DetalleFactura({ pass, item, onClose }) {
+export function DetalleFactura({ pass, item, onClose }) {
   const [d, setD] = useState(null);
   const [err, setErr] = useState("");
 

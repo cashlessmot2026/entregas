@@ -458,6 +458,7 @@ begin
   end loop;
 
   v_creados := public._autocrear_auxiliares();
+  perform public._autocrear_vendedores();
   perform public._reasignar_rutas();
 
   select coalesce(jsonb_agg(distinct r2.conductor), '[]'::jsonb) into v_sin
@@ -622,7 +623,7 @@ begin
           'mixto_efectivo', f.mixto_efectivo, 'estado_entrega', f.estado_entrega, 'causal', f.causal,
           'observaciones', f.observaciones, 'confirmada', f.confirmada, 'obsequio', f.obsequio,
           'obsequio_detalle', f.obsequio_detalle, 'lat', f.lat, 'lng', f.lng, 'entregada_at', f.entregada_at,
-          'firma_digital', f.firma_digital,
+          'firma_digital', f.firma_digital, 'tiene_comprobante', f.comprobante_pago is not null,
           'razon_social', f.razon_social, 'cantidad_inv', f.cantidad_inv, 'valor_neto', f.valor_neto
         ) order by f.created_at, f.numero_factura)
         from public.facturas f
@@ -639,7 +640,9 @@ begin
       'reenvios', coalesce((
         select jsonb_agg(jsonb_build_object('numero', z.numero_factura, 'valor', z.valor_total, 'fecha', z.fecha, 'detalle', z.detalle))
         from public.reenvios z where z.ruta_id = r.id
-      ), '[]'::jsonb)
+      ), '[]'::jsonb),
+      -- facturas que el administrador quitó de esta ruta: el celular también debe quitarlas
+      'quitadas', coalesce((select jsonb_agg(q.numero_factura) from public.facturas_quitadas q where q.ruta_id = r.id), '[]'::jsonb)
     ) order by r.fecha desc, r.created_at desc)
     from public.rutas r
     where r.auxiliar_id = a.id
@@ -1017,7 +1020,8 @@ begin
           select jsonb_agg(jsonb_build_object(
             'numero', f.numero_factura, 'cliente', f.cliente, 'estado', f.estado_entrega, 'confirmada', f.confirmada,
             'razon_social', f.razon_social, 'causal', f.causal, 'valor', f.valor_factura, 'valor_pagado', f.valor_pagado, 'forma_pago', f.forma_pago,
-            'observaciones', f.observaciones, 'obsequio', f.obsequio, 'entregada_at', f.entregada_at
+            'observaciones', f.observaciones, 'obsequio', f.obsequio, 'entregada_at', f.entregada_at,
+            'tiene_comprobante', f.comprobante_pago is not null
           ) order by f.entregada_at nulls last, f.numero_factura)
           from public.facturas f where f.ruta_id = r.id), '[]'::jsonb),
         'devoluciones', coalesce((
@@ -1256,12 +1260,70 @@ begin
   ), '[]'::jsonb);
 end $$;
 
+-- Facturas que el administrador quitó de una ruta. Sirve de historial y evita que el celular del auxiliar,
+-- que todavía tiene su copia, las vuelva a crear al sincronizar.
+create table if not exists public.facturas_quitadas (
+  id              uuid primary key default gen_random_uuid(),
+  ruta_id         uuid not null references public.rutas(id) on delete cascade,
+  numero_factura  text not null,
+  quitada_at      timestamptz not null default now(),
+  motivo          text,                 -- 'eliminada' | 'reasignada'
+  datos           jsonb not null,       -- la factura como estaba (sin firma ni fotos)
+  unique (ruta_id, numero_factura)
+);
+create index if not exists facturas_quitadas_numero_idx on public.facturas_quitadas (numero_factura);
+alter table public.facturas_quitadas enable row level security;
+
+-- Si el auxiliar ya la había ENTREGADO (sin internet) cuando el admin la quitó, vale la entrega y se acepta.
+create or replace function public._factura_quitada() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from public.facturas_quitadas where ruta_id = new.ruta_id and numero_factura = new.numero_factura) then
+    if not coalesce(new.confirmada, false) or new.estado_entrega = 'Reenvío' then return null; end if;
+    delete from public.facturas_quitadas where ruta_id = new.ruta_id and numero_factura = new.numero_factura;
+  end if;
+  return new;
+end $$;
+drop trigger if exists facturas_a_quitada on public.facturas;
+create trigger facturas_a_quitada before insert on public.facturas
+  for each row execute function public._factura_quitada();
+
+-- quién la anexó a la ruta: 'auxiliar' | 'admin' | null = venía en el archivo
+alter table public.facturas add column if not exists anexada_por text;
+update public.facturas set anexada_por = 'auxiliar' where anexada_por is null and observaciones like 'REENVÍO de %(planilla %';
+
+-- Crea en la ruta d una copia pendiente de la factura f (solo los datos de la factura, sin pagos ni entrega)
+create or replace function public._anexar_reenvio(f public.facturas, d public.rutas, p_por text) returns public.facturas
+language plpgsql security definer set search_path = public, extensions as $$
+declare v_nota text; n public.facturas;
+begin
+  if f.estado_entrega = 'Reenvío' then
+    select 'REENVÍO de ' || coalesce(x.nombre, r.conductor, '-') || ' (planilla ' || coalesce(nullif(r.planilla, ''), '-')
+           || coalesce(', ' || to_char(r.fecha, 'DD/MM/YYYY'), '') || ')'
+           || coalesce('. ' || nullif(trim(f.observaciones), ''), '')
+    into v_nota
+    from public.rutas r left join public.auxiliares x on x.id = r.auxiliar_id where r.id = f.ruta_id;
+  else
+    v_nota := f.observaciones;  -- pendiente que se reasigna: ya trae su nota
+  end if;
+
+  delete from public.facturas_quitadas where ruta_id = d.id and numero_factura = f.numero_factura;
+  insert into public.facturas (ruta_id, created_at, numero_factura, fecha, planilla, sucursal_despacho, cliente, vendedor,
+    direccion, barrio, ciudad, telefono, razon_social, cantidad_inv, valor_neto, valor_factura, observaciones, obsequio, obsequio_detalle, anexada_por)
+  values (d.id, clock_timestamp(), f.numero_factura, d.fecha, d.planilla, f.sucursal_despacho, f.cliente, f.vendedor,
+    f.direccion, f.barrio, f.ciudad, f.telefono, f.razon_social, f.cantidad_inv, f.valor_neto,
+    coalesce(nullif(f.valor_factura, 0), f.valor_neto, 0), v_nota, f.obsequio, f.obsequio_detalle, p_por)
+  returning * into n;
+  return n;
+end $$;
+revoke all on function public._anexar_reenvio(public.facturas, public.rutas, text) from public, anon, authenticated;
+
 -- El auxiliar toma una factura de reenvío: se crea en su ruta como pendiente, solo con los datos de la factura.
 -- La original sigue en la ruta de quien la dejó en Reenvío (su cuadre no cambia).
 create or replace function public.aux_tomar_reenvio(p_usuario text, p_pin text, p_ruta_origen uuid, p_numero text, p_ruta_destino uuid)
 returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
-declare a public.auxiliares; d public.rutas; f public.facturas; v_nota text;
+declare a public.auxiliares; d public.rutas; f public.facturas;
 begin
   a := public._check_aux(p_usuario, p_pin);
   select * into d from public.rutas where id = p_ruta_destino and auxiliar_id = a.id;
@@ -1278,18 +1340,7 @@ begin
     raise exception 'La factura % ya no está disponible: otro auxiliar la tomó o salió del listado', p_numero;
   end if;
 
-  select 'REENVÍO de ' || coalesce(x.nombre, r.conductor, '-') || ' (planilla ' || coalesce(nullif(r.planilla, ''), '-')
-         || coalesce(', ' || to_char(r.fecha, 'DD/MM/YYYY'), '') || ')'
-         || coalesce('. ' || nullif(trim(f.observaciones), ''), '')
-  into v_nota
-  from public.rutas r left join public.auxiliares x on x.id = r.auxiliar_id where r.id = f.ruta_id;
-
-  insert into public.facturas (ruta_id, created_at, numero_factura, fecha, planilla, sucursal_despacho, cliente, vendedor,
-    direccion, barrio, ciudad, telefono, razon_social, cantidad_inv, valor_neto, valor_factura, observaciones, obsequio, obsequio_detalle)
-  values (d.id, clock_timestamp(), f.numero_factura, d.fecha, d.planilla, f.sucursal_despacho, f.cliente, f.vendedor,
-    f.direccion, f.barrio, f.ciudad, f.telefono, f.razon_social, f.cantidad_inv, f.valor_neto,
-    coalesce(nullif(f.valor_factura, 0), f.valor_neto, 0), v_nota, f.obsequio, f.obsequio_detalle)
-  returning * into f;
+  f := public._anexar_reenvio(f, d, 'auxiliar');
 
   -- mismo formato de las facturas de aux_rutas
   return (select jsonb_build_object(
@@ -1302,7 +1353,327 @@ begin
   from (select 1) u left join public.clientes_gps g on g.nombre_norm = public.norm_txt(f.cliente));
 end $$;
 
+-- =====================================================================
+--  ADMIN: módulo Reenvíos (v1.30)
+-- =====================================================================
+-- Una fila por factura que haya quedado en Reenvío en alguna ruta del rango. "ultima" = su aparición más reciente:
+--   disponible = sigue en Reenvío · tomada = pendiente en la ruta de alguien · resuelta = ya se confirmó con otro estado
+create or replace function public.admin_reenvios(p_pass text, p_desde date, p_hasta date) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform public._check_admin(p_pass);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'numero', u.numero_factura, 'ruta_id', u.ruta_id, 'cliente', u.cliente, 'razon_social', u.razon_social, 'vendedor', u.vendedor,
+      'valor', coalesce(nullif(u.valor_factura, 0), u.valor_neto, 0), 'causal', u.causal, 'observaciones', u.observaciones,
+      'estado', u.estado_entrega, 'confirmada', u.confirmada, 'anexada_por', u.anexada_por,
+      'situacion', case when u.estado_entrega = 'Reenvío' then 'disponible' when u.confirmada then 'resuelta' else 'tomada' end,
+      'visible_auxiliares', public._reenvio_disponible(u),
+      'auxiliar', coalesce(a.nombre, r.conductor), 'fecha', r.fecha, 'planilla', r.planilla, 'placa', r.placa, 'ruta_estado', r.estado,
+      'salidas', h.n + q.n, 'primer_reenvio_at', least(h.primero, q.primero),
+      'ultimo_cambio_at', case when u.estado_entrega = 'Reenvío' then u.reenvio_at when u.confirmada then u.entregada_at else u.created_at end,
+      'resuelta_at', case when u.confirmada and u.estado_entrega <> 'Reenvío' then coalesce(u.entregada_at, r.actualizado_at) end,
+      'auxiliares', h.nombres
+    ) order by least(h.primero, q.primero) desc nulls last, u.numero_factura)
+    from (select distinct f.numero_factura as num from public.facturas f join public.rutas r0 on r0.id = f.ruta_id
+          where f.estado_entrega = 'Reenvío' and (p_desde is null or r0.fecha >= p_desde) and (p_hasta is null or r0.fecha <= p_hasta)) k
+    cross join lateral (select f.ruta_id as rid from public.facturas f where f.numero_factura = k.num order by f.created_at desc limit 1) ul
+    join public.facturas u on u.ruta_id = ul.rid and u.numero_factura = k.num
+    join public.rutas r on r.id = u.ruta_id
+    left join public.auxiliares a on a.id = r.auxiliar_id
+    cross join lateral (select count(*) as n, min(f.reenvio_at) as primero, jsonb_agg(distinct coalesce(x.nombre, rr.conductor, '-')) as nombres
+                        from public.facturas f join public.rutas rr on rr.id = f.ruta_id left join public.auxiliares x on x.id = rr.auxiliar_id
+                        where f.numero_factura = k.num) h
+    -- las que el admin quitó también cuentan como salida si alcanzaron a quedar en Reenvío
+    cross join lateral (select count(*) as n, min((z.datos->>'reenvio_at')::timestamptz) as primero from public.facturas_quitadas z
+                        where z.numero_factura = k.num and z.datos->>'estado_entrega' = 'Reenvío') q
+  ), '[]'::jsonb);
+end $$;
+
+-- Todas las rutas por las que ha pasado una factura (más reciente primero), incluidas las que el admin quitó
+create or replace function public.admin_reenvio_historial(p_pass text, p_numero text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform public._check_admin(p_pass);
+  return coalesce((
+    select jsonb_agg(t.j order by t.ord desc) from (
+      select f.created_at as ord, jsonb_build_object(
+        'ruta_id', r.id, 'fecha', r.fecha, 'planilla', r.planilla, 'placa', r.placa, 'ruta_estado', r.estado,
+        'auxiliar', coalesce(a.nombre, r.conductor), 'estado', f.estado_entrega, 'confirmada', f.confirmada,
+        'asignada_at', f.created_at, 'reenvio_at', f.reenvio_at, 'entregada_at', f.entregada_at,
+        'causal', f.causal, 'observaciones', f.observaciones, 'anexada_por', f.anexada_por, 'quitada_at', null, 'motivo', null) as j
+      from public.facturas f join public.rutas r on r.id = f.ruta_id left join public.auxiliares a on a.id = r.auxiliar_id
+      where f.numero_factura = p_numero
+      union all
+      select (q.datos->>'created_at')::timestamptz, jsonb_build_object(
+        'ruta_id', r.id, 'fecha', r.fecha, 'planilla', r.planilla, 'placa', r.placa, 'ruta_estado', r.estado,
+        'auxiliar', coalesce(a.nombre, r.conductor), 'estado', q.datos->>'estado_entrega', 'confirmada', (q.datos->>'confirmada')::boolean,
+        'asignada_at', q.datos->>'created_at', 'reenvio_at', q.datos->>'reenvio_at', 'entregada_at', q.datos->>'entregada_at',
+        'causal', q.datos->>'causal', 'observaciones', q.datos->>'observaciones', 'anexada_por', q.datos->>'anexada_por',
+        'quitada_at', q.quitada_at, 'motivo', q.motivo)
+      from public.facturas_quitadas q join public.rutas r on r.id = q.ruta_id left join public.auxiliares a on a.id = r.auxiliar_id
+      where q.numero_factura = p_numero
+    ) t
+  ), '[]'::jsonb);
+end $$;
+
+-- Rutas a las que se puede anexar: sin terminar y que la app del auxiliar esté usando
+-- (una planilla vieja sin terminar, anterior a la última terminada, no se le abre sola al auxiliar)
+create or replace function public.admin_rutas_abiertas(p_pass text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare v_rutas jsonb;
+begin
+  perform public._check_admin(p_pass);
+  select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'fecha', r.fecha, 'planilla', r.planilla, 'placa', r.placa,
+           'auxiliar_id', a.id, 'auxiliar', a.nombre,
+           'facturas', (select count(*) from public.facturas f where f.ruta_id = r.id)) order by r.fecha desc nulls last, a.nombre), '[]'::jsonb)
+  into v_rutas
+  from public.rutas r join public.auxiliares a on a.id = r.auxiliar_id and a.activo
+  where r.estado <> 'cerrada'
+    and not exists (select 1 from public.rutas c where c.auxiliar_id = r.auxiliar_id and c.estado = 'cerrada' and c.fecha > r.fecha);
+  return jsonb_build_object('rutas', v_rutas, 'sin_ruta', coalesce((
+    select jsonb_agg(a.nombre order by a.nombre) from public.auxiliares a
+    where a.activo and not exists (select 1 from jsonb_array_elements(v_rutas) v where v->>'auxiliar_id' = a.id::text)), '[]'::jsonb));
+end $$;
+
+-- Quita una factura de una ruta dejando constancia, y ajusta el cuadre guardado si estaba como Reenvío
+create or replace function public._quitar_factura(f public.facturas, p_motivo text) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+declare b jsonb; v_lista jsonb; v_valor numeric := coalesce(f.valor_factura, 0); v_en_cuadre boolean;
+begin
+  if f.confirmada and f.estado_entrega <> 'Reenvío' then
+    raise exception 'La factura % ya fue gestionada (%) en esa ruta: no se puede quitar porque cambiaría el cuadre', f.numero_factura, f.estado_entrega;
+  end if;
+  insert into public.facturas_quitadas (ruta_id, numero_factura, motivo, datos)
+  values (f.ruta_id, f.numero_factura, p_motivo, to_jsonb(f) - 'firma_digital' - 'comprobante_pago')
+  on conflict (ruta_id, numero_factura) do update set motivo = excluded.motivo, datos = excluded.datos, quitada_at = now();
+  delete from public.facturas where id = f.id;
+
+  select r.cuadre->'Reenvío' into b from public.rutas r where r.id = f.ruta_id;
+  if b is null then return; end if; -- la ruta aún no se ha trabajado: no hay cuadre que ajustar
+  v_lista := case when jsonb_typeof(b->'facturas') = 'array' then b->'facturas' else '[]'::jsonb end;
+  v_en_cuadre := exists (select 1 from jsonb_array_elements(v_lista) x where x->>'numero' = f.numero_factura);
+  update public.rutas r set
+    valor_total_planilla = greatest(0, coalesce(r.valor_total_planilla, 0) - v_valor),
+    total_a_legalizar = case when v_en_cuadre then greatest(0, coalesce(r.total_a_legalizar, 0) - v_valor) else r.total_a_legalizar end,
+    cuadre = case when v_en_cuadre then jsonb_set(r.cuadre, '{Reenvío}', jsonb_build_object(
+      'count', greatest(0, coalesce((b->>'count')::int, 0) - 1), 'valor', greatest(0, coalesce((b->>'valor')::numeric, 0) - v_valor),
+      'facturas', coalesce((select jsonb_agg(x) from jsonb_array_elements(v_lista) x where x->>'numero' <> f.numero_factura), '[]'::jsonb)))
+      else r.cuadre end
+  where r.id = f.ruta_id;
+end $$;
+revoke all on function public._quitar_factura(public.facturas, text) from public, anon, authenticated;
+
+create or replace function public.admin_quitar_factura(p_pass text, p_ruta_id uuid, p_numero text) returns boolean
+language plpgsql security definer set search_path = public, extensions as $$
+declare f public.facturas;
+begin
+  perform public._check_admin(p_pass);
+  perform pg_advisory_xact_lock(hashtext('reenvio:' || p_numero));
+  select * into f from public.facturas where ruta_id = p_ruta_id and numero_factura = p_numero for update;
+  if f.id is null then raise exception 'La factura % ya no está en esa ruta', p_numero; end if;
+  perform public._quitar_factura(f, 'eliminada');
+  return true;
+end $$;
+
+-- Anexa la factura a la ruta de un auxiliar. En Reenvío: la original se queda en su ruta (como cuando la toma un auxiliar).
+-- Si ya la tenía pendiente otro auxiliar: solo con p_reasignar se le quita y pasa a la ruta nueva.
+create or replace function public.admin_asignar_reenvio(p_pass text, p_numero text, p_ruta_destino uuid, p_reasignar boolean default false)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare d public.rutas; f public.facturas; v_quien text;
+begin
+  perform public._check_admin(p_pass);
+  perform pg_advisory_xact_lock(hashtext('reenvio:' || p_numero));
+  select * into d from public.rutas where id = p_ruta_destino;
+  if d.id is null then raise exception 'La ruta elegida ya no existe'; end if;
+  if d.estado = 'cerrada' then raise exception 'La ruta elegida ya está terminada'; end if;
+  if exists (select 1 from public.facturas where ruta_id = d.id and numero_factura = p_numero) then
+    raise exception 'La factura % ya está en esa ruta', p_numero;
+  end if;
+  select * into f from public.facturas where numero_factura = p_numero order by created_at desc limit 1 for update;
+  if f.id is null then raise exception 'La factura % ya no existe', p_numero; end if;
+  if f.estado_entrega <> 'Reenvío' then
+    if f.confirmada then raise exception 'La factura % ya fue gestionada (%)', p_numero, f.estado_entrega; end if;
+    if not coalesce(p_reasignar, false) then
+      select coalesce(a.nombre, r.conductor, '-') into v_quien from public.rutas r left join public.auxiliares a on a.id = r.auxiliar_id where r.id = f.ruta_id;
+      raise exception 'La factura % ya la tiene % en su ruta', p_numero, v_quien;
+    end if;
+    perform public._quitar_factura(f, 'reasignada');
+  end if;
+  f := public._anexar_reenvio(f, d, 'admin');
+  return jsonb_build_object('ok', true, 'numero', f.numero_factura, 'ruta_id', f.ruta_id);
+end $$;
+
+-- =====================================================================
+--  VENDEDORES (v1.30): enlace /vendedores/, SOLO LECTURA de sus propias facturas
+-- =====================================================================
+create table if not exists public.vendedores (
+  id              uuid primary key default gen_random_uuid(),
+  created_at      timestamptz not null default now(),
+  nombre          text not null,
+  nombre_norm     text generated always as (public.norm_txt(nombre)) stored,
+  usuario         text not null,
+  pin_hash        text,            -- null = sin PIN: no puede entrar
+  activo          boolean not null default true,
+  ultimo_ingreso  timestamptz
+);
+create unique index if not exists vendedores_usuario_uq on public.vendedores (lower(usuario));
+create unique index if not exists vendedores_nombre_uq  on public.vendedores (nombre_norm);
+create index if not exists facturas_vendedor_idx on public.facturas (public.norm_txt(vendedor));
+alter table public.vendedores enable row level security;
+
+-- Un vendedor por cada "Nombre vendedor" de las facturas. Usuario corto: apellido + inicial del nombre (gomezj)
+create or replace function public._autocrear_vendedores() returns void
+language plpgsql security definer set search_path = public, extensions as $$
+declare c record; w text[]; base text; u text; n int;
+begin
+  for c in
+    select distinct on (public.norm_txt(f.vendedor)) public.norm_txt(f.vendedor) as nombre from public.facturas f
+    where public.norm_txt(f.vendedor) ~ '[A-Z].*[A-Z].*[A-Z]'
+      and not exists (select 1 from public.vendedores v where v.nombre_norm = public.norm_txt(f.vendedor))
+  loop
+    w := string_to_array(c.nombre, ' ');
+    base := lower(regexp_replace(w[1], '[^A-Za-z0-9]', '', 'g') || left(regexp_replace(coalesce(w[3], w[2], ''), '[^A-Za-z0-9]', '', 'g'), 1));
+    if length(base) < 3 then base := base || 'ven'; end if;
+    u := base; n := 1;
+    while exists (select 1 from public.vendedores where lower(usuario) = u) loop n := n + 1; u := base || n; end loop;
+    insert into public.vendedores (nombre, usuario) values (c.nombre, u) on conflict do nothing;
+  end loop;
+end $$;
+revoke all on function public._autocrear_vendedores() from public, anon, authenticated;
+select public._autocrear_vendedores();
+
+create or replace function public._check_vendedor(p_usuario text, p_pin text) returns public.vendedores
+language plpgsql security definer set search_path = public, extensions as $$
+declare v public.vendedores;
+begin
+  select * into v from public.vendedores where lower(usuario) = lower(trim(coalesce(p_usuario, ''))) and activo;
+  if v.id is null or v.pin_hash is null or v.pin_hash <> crypt(coalesce(p_pin, ''), v.pin_hash) then
+    raise exception 'Usuario o PIN incorrecto. Si aún no tienes PIN, pídelo al administrador.' using errcode = '28000';
+  end if;
+  return v;
+end $$;
+revoke all on function public._check_vendedor(text, text) from public, anon, authenticated;
+
+create or replace function public.admin_listar_vendedores(p_pass text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform public._check_admin(p_pass);
+  perform public._autocrear_vendedores();
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('id', v.id, 'nombre', v.nombre, 'usuario', v.usuario, 'activo', v.activo,
+      'tiene_pin', v.pin_hash is not null, 'ultimo_ingreso', v.ultimo_ingreso,
+      'facturas', (select count(*) from public.facturas f where public.norm_txt(f.vendedor) = v.nombre_norm)) order by v.nombre)
+    from public.vendedores v), '[]'::jsonb);
+end $$;
+
+-- p_pin vacío = no cambiar el PIN
+create or replace function public.admin_guardar_vendedor(p_pass text, p_id uuid, p_usuario text, p_pin text, p_activo boolean) returns boolean
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform public._check_admin(p_pass);
+  if trim(coalesce(p_usuario, '')) !~ '^[A-Za-z0-9._-]{3,20}$' then
+    raise exception 'El usuario debe tener de 3 a 20 letras o números, sin espacios';
+  end if;
+  if coalesce(p_pin, '') <> '' and p_pin !~ '^\d{4}$' then raise exception 'El PIN debe tener exactamente 4 dígitos'; end if;
+  update public.vendedores set usuario = lower(trim(p_usuario)), activo = coalesce(p_activo, activo),
+    pin_hash = case when coalesce(p_pin, '') <> '' then crypt(p_pin, gen_salt('bf')) else pin_hash end
+  where id = p_id;
+  if not found then raise exception 'Vendedor no encontrado'; end if;
+  return true;
+exception when unique_violation then
+  raise exception 'Ya existe un vendedor con ese usuario';
+end $$;
+
+-- PIN al azar para los vendedores activos que no tienen. Se devuelven una sola vez (en la base queda solo el hash)
+create or replace function public.admin_generar_pines_vendedores(p_pass text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare v record; v_pin text; res jsonb := '[]'::jsonb;
+begin
+  perform public._check_admin(p_pass);
+  for v in select id, nombre, usuario from public.vendedores where activo and pin_hash is null order by nombre for update loop
+    v_pin := lpad((('x' || encode(gen_random_bytes(4), 'hex'))::bit(32)::bigint % 10000)::text, 4, '0');
+    update public.vendedores set pin_hash = crypt(v_pin, gen_salt('bf')) where id = v.id;
+    res := res || jsonb_build_object('nombre', v.nombre, 'usuario', v.usuario, 'pin', v_pin);
+  end loop;
+  return res;
+end $$;
+
+create or replace function public.vend_login(p_usuario text, p_pin text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare v public.vendedores;
+begin
+  v := public._check_vendedor(p_usuario, p_pin);
+  update public.vendedores set ultimo_ingreso = now() where id = v.id;
+  return jsonb_build_object('nombre', v.nombre, 'usuario', v.usuario);
+end $$;
+
+-- Facturas del vendedor agrupadas por ruta (máximo 1500, las más recientes)
+create or replace function public.vend_rutas(p_usuario text, p_pin text, p_desde date, p_hasta date, p_buscar text default '') returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare v public.vendedores; v_q text := public.norm_txt(p_buscar); res jsonb;
+begin
+  v := public._check_vendedor(p_usuario, p_pin);
+  with x as (
+    select f.*, r.fecha as r_fecha, r.created_at as r_created, count(*) over() as total
+    from public.facturas f join public.rutas r on r.id = f.ruta_id
+    where public.norm_txt(f.vendedor) = v.nombre_norm
+      and (p_desde is null or r.fecha >= p_desde) and (p_hasta is null or r.fecha <= p_hasta)
+      and (v_q = '' or strpos(public.norm_txt(f.numero_factura), v_q) > 0 or strpos(public.norm_txt(f.cliente), v_q) > 0
+           or strpos(public.norm_txt(f.razon_social), v_q) > 0)
+    order by r.fecha desc nulls last, r.created_at desc, f.numero_factura limit 1500
+  ), g as (
+    select x.ruta_id, max(x.r_fecha) as fecha, max(x.r_created) as creada, jsonb_agg(jsonb_build_object(
+      'numero', x.numero_factura, 'cliente', x.cliente, 'razon_social', x.razon_social,
+      'estado', case when x.confirmada then x.estado_entrega else 'Pendiente' end,
+      'valor', coalesce(nullif(x.valor_factura, 0), x.valor_neto, 0), 'entregada_at', x.entregada_at) order by x.numero_factura) as facturas
+    from x group by x.ruta_id
+  )
+  select jsonb_build_object('total', coalesce((select max(total) from x), 0), 'rutas', coalesce(jsonb_agg(jsonb_build_object(
+    'id', r.id, 'fecha', r.fecha, 'planilla', r.planilla, 'placa', r.placa, 'estado', r.estado,
+    'entregador', coalesce(a.nombre, r.conductor), 'facturas', g.facturas) order by g.fecha desc nulls last, g.creada desc), '[]'::jsonb))
+  into res
+  from g join public.rutas r on r.id = g.ruta_id left join public.auxiliares a on a.id = r.auxiliar_id;
+  return res;
+end $$;
+
+-- Detalle de una factura propia (sin firma ni fotos de comprobante)
+create or replace function public.vend_factura(p_usuario text, p_pin text, p_ruta_id uuid, p_numero text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare v public.vendedores; res jsonb;
+begin
+  v := public._check_vendedor(p_usuario, p_pin);
+  select jsonb_build_object(
+    'numero', f.numero_factura, 'fecha', r.fecha, 'planilla', r.planilla, 'placa', r.placa, 'ruta_estado', r.estado,
+    'entregador', coalesce(a.nombre, r.conductor), 'cliente', f.cliente, 'razon_social', f.razon_social, 'sucursal', f.sucursal_despacho,
+    'vendedor', f.vendedor, 'direccion', f.direccion, 'barrio', f.barrio, 'ciudad', f.ciudad, 'telefono', f.telefono,
+    'cantidad_inv', f.cantidad_inv, 'valor', coalesce(nullif(f.valor_factura, 0), f.valor_neto, 0), 'descuentos', f.descuentos,
+    'retencion', f.retencion, 'saldo_favor', f.saldo_favor, 'valor_devuelto', f.valor_devuelto, 'valor_pagado', f.valor_pagado,
+    'forma_pago', f.forma_pago, 'mixto_transferencia', f.mixto_transferencia, 'mixto_efectivo', f.mixto_efectivo,
+    'estado', case when f.confirmada then f.estado_entrega else 'Pendiente' end, 'confirmada', f.confirmada, 'causal', f.causal,
+    'observaciones', f.observaciones, 'obsequio', f.obsequio, 'obsequio_detalle', f.obsequio_detalle, 'entregada_at', f.entregada_at,
+    'devoluciones', coalesce((select jsonb_agg(jsonb_build_object('producto', d.descripcion, 'cantidad', d.cantidad, 'valor', d.valor, 'causal', d.causal))
+                              from public.devoluciones d where d.ruta_id = f.ruta_id and d.factura = f.numero_factura), '[]'::jsonb))
+  into res
+  from public.facturas f join public.rutas r on r.id = f.ruta_id left join public.auxiliares a on a.id = r.auxiliar_id
+  where f.ruta_id = p_ruta_id and f.numero_factura = p_numero and public.norm_txt(f.vendedor) = v.nombre_norm;
+  if res is null then raise exception 'Factura no encontrada'; end if;
+  return res;
+end $$;
+
 grant execute on function
+  public.admin_reenvios(text, date, date),
+  public.admin_reenvio_historial(text, text),
+  public.admin_rutas_abiertas(text),
+  public.admin_quitar_factura(text, uuid, text),
+  public.admin_asignar_reenvio(text, text, uuid, boolean),
+  public.admin_listar_vendedores(text),
+  public.admin_guardar_vendedor(text, uuid, text, text, boolean),
+  public.admin_generar_pines_vendedores(text),
+  public.vend_login(text, text),
+  public.vend_rutas(text, text, date, date, text),
+  public.vend_factura(text, text, uuid, text),
   public.admin_login(text),
   public.admin_cambiar_pass(text, text),
   public.admin_listar_auxiliares(text),

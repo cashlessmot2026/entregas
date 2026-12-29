@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
 import { useCerrarConAtras } from "../lib/atras.js";
 import { useStore, useToast } from "../store.jsx";
-import { money, num, normText, mapEmbedUrl, mapLinkUrl, compressImage, getPosition, navUrl, fotosPago, empaquetarFotos } from "../lib/utils.js";
+import { money, num, normText, mapEmbedUrl, mapLinkUrl, compressImage, getPosition, navUrl, fotosPago, empaquetarFotos, faltaComprobante } from "../lib/utils.js";
 import { facturaValor, facturaTotalDescuentos, facturaDevParcialValor, facturaSaldoAPagar } from "../lib/calc.js";
 import { CAUSALES, CONCEPTOS_DESCUENTO, ESTADOS_ENTREGA, FORMAS_PAGO, FORMA_MIXTA } from "../lib/constants.js";
 import { exportFactura } from "../lib/exporters.js";
@@ -25,6 +25,13 @@ export function EstadoBadge({ estado }) {
   return <span className={"badge " + m.cls}>{m.icon} {m.label}</span>;
 }
 
+const sinComprobante = (f) => faltaComprobante({ formaPago: f.formaPago, estado: f.estado, foto: f.transferenciaFoto, enServidor: f.comprobanteServidor });
+
+/* Punto rojo: el pago es por transferencia (o mixto) y no se ha cargado el comprobante */
+export function PuntoComprobante({ texto }) {
+  return <span className="punto-comp" role="img" aria-label="Falta el comprobante de pago" title="Falta cargar el comprobante de pago"><i />{texto && "Sin comprobante"}</span>;
+}
+
 /* Tarjeta de factura (solo el encabezado). Al tocarla se abre la ventana emergente con el detalle.
    No se vuelve a pintar si su factura no cambió (más rápido con rutas de muchas facturas). */
 function FacturaCard({ f, saldo, onOpen, facturasDelCliente, onFiltrarCliente, orden }) {
@@ -40,6 +47,7 @@ function FacturaCard({ f, saldo, onOpen, facturasDelCliente, onFiltrarCliente, o
             {orden && orden.pos ? <span className={"fac-orden" + (orden.pos === 1 ? " next" : "")}>{orden.pos}</span> : null}
             Factura #{f.numero} <EstadoBadge estado={f.estado} />
             {f.confirmada && <span className="badge badge-ok">Entregada</span>}
+            {sinComprobante(f) && <PuntoComprobante texto />}
           </div>
           <div className="fac-sub">
             <b>{f.cliente || "Sin nombre de cliente"}</b>
@@ -92,7 +100,7 @@ export function FacturaPopup({ f, saldo, onClose, onFiltrarCliente }) {
         <div className="fac-pop-head">
           <button type="button" className="fac-pop-btn" onClick={cerrar} aria-label="Volver a la lista">←</button>
           <div className="fac-pop-title">
-            <div>Factura #{f.numero} <EstadoBadge estado={f.estado} />{f.confirmada && <span className="badge badge-ok">Entregada</span>}</div>
+            <div>Factura #{f.numero} <EstadoBadge estado={f.estado} />{f.confirmada && <span className="badge badge-ok">Entregada</span>}{sinComprobante(f) && <PuntoComprobante />}</div>
             <small>{f.cliente || "Sin nombre de cliente"} · {money(saldo)}</small>
           </div>
           <button type="button" className="fac-pop-btn" onClick={cerrar} aria-label="Cerrar">✕</button>
@@ -410,14 +418,14 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
           )}
           {showComprobante && (
             <div className="field-row">
-              <label>Fotos del comprobante de pago (cámara o galería) — puedes subir varias</label>
+              <label>{sinComprobante(f) && <PuntoComprobante />} Fotos del comprobante de pago (cámara o galería) — puedes subir varias</label>
               <input className="inp" type="file" accept="image/*" multiple onChange={onFoto} />
               {fotos.length
                 ? <div className="transfer-grid">{fotos.map((src, i) => (
                     <div key={i} className="transfer-frame"><img src={src} alt={"Comprobante " + (i + 1)} />
                       <button type="button" className="btn btn-xs btn-danger" onClick={() => quitarFoto(i)}>✕ Quitar</button></div>
                   ))}</div>
-                : <div className="static-val muted">Sin fotos cargadas</div>}
+                : <div className="static-val muted">{f.comprobanteServidor ? "✔ Ya hay un comprobante guardado en el servidor" : "Sin fotos cargadas"}</div>}
             </div>
           )}
 

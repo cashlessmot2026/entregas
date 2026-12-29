@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { useStore, useToast, esDevDeFuera } from "../store.jsx";
-import { uid, money, num, compressImage, fotosPago, empaquetarFotos } from "../lib/utils.js";
+import { uid, money, num, compressImage, fotosPago, empaquetarFotos, faltaComprobante } from "../lib/utils.js";
 import { CAUSALES, ESTADOS_ENTREGA, FORMAS_PAGO, FORMA_MIXTA } from "../lib/constants.js";
 import Autocomplete from "../components/Autocomplete.jsx";
 import ProductosDevueltos from "../components/ProductosDevueltos.jsx";
+import { PuntoComprobante } from "./FacturaCard.jsx";
 
 const VACIO = { numero: "", cliente: "", vendedor: "", valor: "", formaPago: "", estado: "OK", causal: "", observaciones: "", mixtoTransferencia: "", mixtoEfectivo: "", comprobante: null };
 
@@ -167,7 +168,7 @@ export default function FueraPicking() {
                 <td>{r.formaPago || "-"}{num(r.mixtoTransferencia) || num(r.mixtoEfectivo) ? <small className="d-block">Transf. {money(r.mixtoTransferencia)} · Efectivo {money(r.mixtoEfectivo)}</small> : null}</td>
                 <td>{r.estado || "-"}{r.estado === "Dev Parcial" && state.devoluciones.filter((d) => esDevDeFuera(d, r.numero)).map((d) => <small key={d.id} className="d-block">{d.cantidad} x {d.descripcion} · {money(d.valor)}</small>)}</td>
                 <td>{money(r.valor)}{num(r.valorDevuelto) ? <small className="d-block">Devuelto {money(r.valorDevuelto)} · Saldo {money(num(r.valor) - num(r.valorDevuelto))}</small> : null}</td>
-                <td>{fotosPago(r.comprobante).map((src, i) => <a key={i} href={src} target="_blank" rel="noreferrer"><img src={src} alt="" style={{ height: 36, borderRadius: 4, marginRight: 4 }} /></a>)}</td>
+                <td>{faltaComprobante({ formaPago: r.formaPago, estado: r.estado, foto: r.comprobante }) && <PuntoComprobante texto />}{fotosPago(r.comprobante).map((src, i) => <a key={i} href={src} target="_blank" rel="noreferrer"><img src={src} alt="" style={{ height: 36, borderRadius: 4, marginRight: 4 }} /></a>)}</td>
                 <td>{r.observaciones || ""}</td>
                 <td><button className="btn btn-xs btn-danger" onClick={() => { if (confirm("¿Eliminar esta factura fuera de picking?")) actions.deleteFuera(r.id); }}>✕</button></td>
               </tr>

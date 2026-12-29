@@ -9,13 +9,17 @@ import AdminAuxiliares from "./AdminAuxiliares.jsx";
 import AdminConfig from "./AdminConfig.jsx";
 import AdminFacturas from "./AdminFacturas.jsx";
 import AdminProductos from "./AdminProductos.jsx";
+import AdminReenvios from "./AdminReenvios.jsx";
+import AdminVendedores from "./AdminVendedores.jsx";
 import "./admin.css";
 
 const MENU = [
   { id: "dashboard", icon: "🏠", label: "Dashboard" },
   { id: "rutas", icon: "🗺️", label: "Rutas" },
   { id: "facturas", icon: "🧾", label: "Facturas" },
+  { id: "reenvios", icon: "🔁", label: "Reenvíos" },
   { id: "auxiliares", icon: "🧑‍✈️", label: "Auxiliares" },
+  { id: "vendedores", icon: "💼", label: "Vendedores" },
   { id: "productos", icon: "🏷️", label: "Productos" },
   { id: "config", icon: "⚙️", label: "Configuración" }
 ];
@@ -110,6 +114,8 @@ export default function AdminApp({ pass, onLogout }) {
         {page === "dashboard" && <AdminDashboard {...props} />}
         {page === "rutas" && <AdminRutas {...props} />}
         {page === "facturas" && <AdminFacturas {...props} />}
+        {page === "reenvios" && <AdminReenvios {...props} />}
+        {page === "vendedores" && <AdminVendedores {...props} />}
         {page === "auxiliares" && <AdminAuxiliares {...props} />}
         {page === "productos" && <AdminProductos {...props} />}
         {page === "config" && <AdminConfig {...props} onLogout={onLogout} />}
