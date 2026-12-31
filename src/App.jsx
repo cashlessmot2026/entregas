@@ -367,6 +367,9 @@ export default function App() {
   const current = SECTIONS.find((s) => s.id === section) || SECTIONS[0];
   const badges = { chat: chatSinLeer };
   const ofertas = asignadas.filter((r) => r.id !== state.route.rutaId);
+  // la ruta abierta se subió sin productos y hay otra planilla sin terminar que sí los trae: se ofrece arriba de las facturas
+  const sinProductos = state.facturas.length > 0 && !state.facturas.some((f) => f.productos.length);
+  const conProductos = sinProductos ? ofertas.filter((r) => r.estado !== "cerrada" && (r.fecha || "") >= (state.route.fecha || "") && (r.facturas || []).some((f) => (f.productos || []).length)) : [];
 
   return (
     <div className="app">
@@ -386,6 +389,15 @@ export default function App() {
           <button className="mobile-menu-btn" onClick={() => setMenuOpen((v) => !v)} aria-label="Abrir menú">☰</button>
           <h1>{current.title}</h1>
         </header>
+        {conProductos.length > 0 && (current.id === "dashboard" || current.id === "entregas") && (
+          <div className="panel panel-aviso aviso-planilla">
+            <b>📦 Estás en la planilla {state.route.planilla || "-"}, que se subió sin productos ni barrio.</b>
+            <p className="hint">Tu otra planilla sí los trae:</p>
+            {conProductos.map((r) => (
+              <button key={r.id} className="btn btn-primary" disabled={guardando} onClick={() => cargarRuta(r)}>Abrir planilla {r.planilla || "-"} · {r.facturas.length} factura(s)</button>
+            ))}
+          </div>
+        )}
         <ErrorBoundary key={current.id} onReset={() => navigate("dashboard")}>
         {current.id === "dashboard" && (
           <Dashboard
