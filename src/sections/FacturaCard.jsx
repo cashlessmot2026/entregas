@@ -127,6 +127,9 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
   const gpsCli = gpsDeCliente([f.cliente, f.razonSocial], [f], gpsSrv);
   const [nuevoVendedor, setNuevoVendedor] = useState(null);
   const [gpsBusy, setGpsBusy] = useState(false);
+  const [verGps, setVerGps] = useState(false);
+  // el valor viene en el archivo del admin y no se edita; solo se digita si el archivo no lo trajo
+  const [valorFijo] = useState(() => num(f.valorNeto) > 0 && num(f.valorFactura) > 0);
   const [ubicarMapa, setUbicarMapa] = useState(false);
   const [verDatos, setVerDatos] = useState(() => !String(f.cliente || "").trim());
   const [gpsAuto, setGpsAuto] = useState(() => localStorage.getItem("rl_gps_auto") !== "0");
@@ -218,10 +221,9 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
       {!f.productos.length && <div className="prod-fac"><div className="prod-nota warn">📦 La planilla {f.planilla || state.route.planilla || "de esta ruta"} se subió sin productos. Si tienes otra planilla, ábrela en Inicio → «Otras rutas disponibles». Para ver los productos de esta, el administrador debe subir el archivo de esta planilla con la columna «Desc. item».</div>
       </div>}
 
-      {/* ---------- Ubicación (siempre visible) ---------- */}
-      <div className="fac-body fac-body-1">
-        <div className="fac-col">
-          {otrasDelCliente.length > 0 && (
+      {otrasDelCliente.length > 0 && (
+        <div className="fac-body fac-body-1">
+          <div className="fac-col">
             <div className="cli-facturas">
               <div className="cli-facturas-title">Facturas a nombre de este cliente en la ruta ({otrasDelCliente.length + 1})</div>
               {otrasDelCliente.map((x) => (
@@ -234,35 +236,9 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
               ))}
               <button className="btn btn-xs btn-outline" onClick={() => onFiltrarCliente(f.cliente.trim())}>Ver solo las facturas de este cliente</button>
             </div>
-          )}
-          <div className="gps-box">
-            <div className="gps-title">📍 Ubicación GPS del cliente <span className="muted">(opcional)</span></div>
-            {f.lat != null
-              ? <div className="gps-val">✔ Guardada: {f.lat}, {f.lng}</div>
-              : gpsCli
-                ? <div className="gps-val">📌 Registrada del cliente: {gpsCli.lat.toFixed(6)}, {gpsCli.lng.toFixed(6)}{gpsCli.aprox && <span className="muted"> (aprox.: “{gpsCli.ref}”)</span>}</div>
-                : <div className="gps-val muted">Sin coordenadas guardadas en esta entrega.</div>}
-            <div className="gps-actions">
-              <button className="btn btn-xs btn-outline" disabled={gpsBusy} onClick={() => guardarUbicacion()}>{gpsBusy ? "Buscando GPS..." : f.lat != null ? "↻ Actualizar con mi GPS" : "📍 Guardar mi ubicación"}</button>
-              <button className="btn btn-xs btn-outline" onClick={() => setUbicarMapa((v) => !v)}>{ubicarMapa ? "✕ Cerrar mapa" : "🗺 Ubicar en el mapa"}</button>
-              {gpsCli && (
-                <a className="btn btn-xs btn-primary" target="_blank" rel="noreferrer" href={navUrl(gpsCli.lat, gpsCli.lng)}>🧭 Navegar</a>
-              )}
-            </div>
-            {ubicarMapa && (
-              <Suspense fallback={<div className="static-val muted">Cargando mapa...</div>}>
-                <MapaPuntero
-                  inicial={f.lat != null ? { lat: f.lat, lng: f.lng } : gpsCli}
-                  titulo={"Ubicar a " + (f.cliente || "este cliente")}
-                  onGuardar={guardarDesdeMapa}
-                  onCancelar={() => setUbicarMapa(false)}
-                />
-              </Suspense>
-            )}
-            <label className="check-row"><input type="checkbox" checked={gpsAuto} onChange={(e) => toggleGpsAuto(e.target.checked)} /> Guardar la ubicación automáticamente al confirmar la entrega</label>
           </div>
         </div>
-      </div>
+      )}
 
       {/* ---------- Datos del cliente (ocultos hasta tocar el botón) ---------- */}
       <div className="fac-datos-toggle">
@@ -362,8 +338,8 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
       <div className="fac-body">
         <div className="fac-col">
           <div className="field-row highlight">
-            <label>Valor de la factura ($) *</label>
-            <input className="inp inp-big" type="number" inputMode="numeric" min="0" value={f.valorFactura || ""} onChange={(e) => upd({ valorFactura: num(e.target.value) })} placeholder="Digita el valor total" />
+            <label>Valor de la factura {valorFijo ? "🔒" : "($) *"}</label>
+            {valorFijo ? <div className="valor-fijo">{money(valor)}</div> : <input className="inp inp-big" type="number" inputMode="numeric" min="0" value={f.valorFactura || ""} onChange={(e) => upd({ valorFactura: num(e.target.value) })} placeholder="Digita el valor total" />}
           </div>
 
           <div className="field-row">
@@ -493,6 +469,39 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
 
       {f.estado === "Dev Parcial" && f.productos.length > 0 && <ProductosFactura f={f} onFaltaDato={() => setVerDatos(true)} />}
       {f.estado === "Dev Parcial" && !f.productos.length && <div ref={llevarAqui}><DevParcialPanel f={f} onFaltaDato={() => setVerDatos(true)} /></div>}
+
+      {/* ---------- Ubicación GPS: escondida al final, para quien la quiera usar ---------- */}
+      <div className="gps-pie">
+        <button type="button" className="gps-mini" aria-expanded={verGps} onClick={() => setVerGps((v) => !v)}>📍 {verGps ? "Ocultar GPS" : "GPS"}</button>
+        {verGps && (
+          <div className="gps-box">
+            <div className="gps-title">📍 Ubicación GPS del cliente <span className="muted">(opcional)</span></div>
+            {f.lat != null
+              ? <div className="gps-val">✔ Guardada: {f.lat}, {f.lng}</div>
+              : gpsCli
+                ? <div className="gps-val">📌 Registrada del cliente: {gpsCli.lat.toFixed(6)}, {gpsCli.lng.toFixed(6)}{gpsCli.aprox && <span className="muted"> (aprox.: “{gpsCli.ref}”)</span>}</div>
+                : <div className="gps-val muted">Sin coordenadas guardadas en esta entrega.</div>}
+            <div className="gps-actions">
+              <button className="btn btn-xs btn-outline" disabled={gpsBusy} onClick={() => guardarUbicacion()}>{gpsBusy ? "Buscando GPS..." : f.lat != null ? "↻ Actualizar con mi GPS" : "📍 Guardar mi ubicación"}</button>
+              <button className="btn btn-xs btn-outline" onClick={() => setUbicarMapa((v) => !v)}>{ubicarMapa ? "✕ Cerrar mapa" : "🗺 Ubicar en el mapa"}</button>
+              {gpsCli && (
+                <a className="btn btn-xs btn-primary" target="_blank" rel="noreferrer" href={navUrl(gpsCli.lat, gpsCli.lng)}>🧭 Navegar</a>
+              )}
+            </div>
+            {ubicarMapa && (
+              <Suspense fallback={<div className="static-val muted">Cargando mapa...</div>}>
+                <MapaPuntero
+                  inicial={f.lat != null ? { lat: f.lat, lng: f.lng } : gpsCli}
+                  titulo={"Ubicar a " + (f.cliente || "este cliente")}
+                  onGuardar={guardarDesdeMapa}
+                  onCancelar={() => setUbicarMapa(false)}
+                />
+              </Suspense>
+            )}
+            <label className="check-row"><input type="checkbox" checked={gpsAuto} onChange={(e) => toggleGpsAuto(e.target.checked)} /> Guardar la ubicación automáticamente al confirmar la entrega</label>
+          </div>
+        )}
+      </div>
 
       <div className="fac-actions">
         <button className="btn btn-sm btn-outline" onClick={() => exportar("pdf")}>📄 PDF</button>
