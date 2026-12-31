@@ -256,7 +256,7 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
 
       {f.productos.length > 0 && f.estado !== "Dev Parcial" && <ProductosFactura f={f} />}
 
-      {!f.productos.length && <div className="prod-fac"><div className="prod-nota warn">📦 Esta factura no tiene la lista de productos. El administrador debe volver a subir el archivo de rutas con la columna «Desc. item»; luego toca «Buscar mi ruta» en Inicio.</div></div>}
+      {!f.productos.length && <div className="prod-fac"><div className="prod-nota warn">📦 La planilla {f.planilla || state.route.planilla || "de esta ruta"} se subió sin productos. Si tienes otra planilla, ábrela en Inicio → «Otras rutas disponibles». Para ver los productos de esta, el administrador debe subir el archivo de esta planilla con la columna «Desc. item».</div></div>}
 
       {/* ---------- Datos del cliente (ocultos hasta tocar el botón) ---------- */}
       <div className="fac-datos-toggle">
