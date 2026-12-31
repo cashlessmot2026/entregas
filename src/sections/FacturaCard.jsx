@@ -59,6 +59,7 @@ function FacturaCard({ f, saldo, onOpen, facturasDelCliente, onFiltrarCliente, o
             )}
           </div>
           {(f.direccion || f.barrio) && <div className="fac-sub">📍 {[f.direccion, f.barrio, f.ciudad].filter(Boolean).join(" · ")}</div>}
+          {f.productos.length > 0 && <div className="fac-sub">📦 {f.productos.length} producto(s) · {f.cantidadInv} und.</div>}
           {orden && (orden.pos || orden.sinGps) ? (
             <div className="fac-sub fac-dist">
               {orden.sinGps
@@ -208,6 +209,19 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
 
   return (
     <div className="fac-collapsible">
+      {/* ---------- Datos del archivo de rutas (siempre visibles, lo primero que se ve) ---------- */}
+      <div className="fac-datos">
+        {[["Cliente", f.cliente], ["Razón social", f.razonSocial], ["Dirección", f.direccion], ["Barrio", f.barrio], ["Ciudad", f.ciudad], ["Vendedor", f.vendedor],
+          ["Vehículo", route.placa], ["Conductor", route.conductor || route.auxiliar], ["Fecha", f.fecha || route.fecha], ["Planilla", f.planilla || route.planilla],
+          ["Total unidades", f.cantidadInv], ["Valor factura", valor ? money(valor) : ""]].map(([k, v]) => (
+          <div key={k}><span>{k}</span><b>{v || "—"}</b></div>
+        ))}
+      </div>
+
+      {f.productos.length > 0 && f.estado !== "Dev Parcial" && <ProductosFactura f={f} />}
+
+      {!f.productos.length && <div className="prod-fac"><div className="prod-nota warn">📦 La planilla {f.planilla || state.route.planilla || "de esta ruta"} se subió sin productos. Si tienes otra planilla, ábrela en Inicio → «Otras rutas disponibles». Para ver los productos de esta, el administrador debe subir el archivo de esta planilla con la columna «Desc. item».</div></div>}
+
       {/* ---------- Ubicación (siempre visible) ---------- */}
       <div className="fac-body fac-body-1">
         <div className="fac-col">
@@ -254,14 +268,10 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
         </div>
       </div>
 
-      {f.productos.length > 0 && f.estado !== "Dev Parcial" && <ProductosFactura f={f} />}
-
-      {!f.productos.length && <div className="prod-fac"><div className="prod-nota warn">📦 La planilla {f.planilla || state.route.planilla || "de esta ruta"} se subió sin productos. Si tienes otra planilla, ábrela en Inicio → «Otras rutas disponibles». Para ver los productos de esta, el administrador debe subir el archivo de esta planilla con la columna «Desc. item».</div></div>}
-
       {/* ---------- Datos del cliente (ocultos hasta tocar el botón) ---------- */}
       <div className="fac-datos-toggle">
         <button type="button" className="btn btn-sm btn-outline" onClick={() => setVerDatos((v) => !v)}>
-          {verDatos ? "▾ Ocultar datos del cliente" : "▸ Ver datos del cliente (nombre, vendedor, dirección, teléfono...)"}
+          {verDatos ? "▾ Ocultar datos del cliente" : "✏️ Corregir datos del cliente (nombre, vendedor, dirección, teléfono...)"}
         </button>
       </div>
       {verDatos && (

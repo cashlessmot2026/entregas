@@ -531,6 +531,11 @@ div.mapas-res-item{cursor:default;}
 .punto-comp i { width: 11px; height: 11px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, .2); flex: none; }
 
 /* ---------- Productos de la factura y devolución por producto (v1.31) ---------- */
+.fac-datos{margin:16px 18px;border:1px solid var(--border);border-radius:12px;background:#fff;padding:4px 12px;}
+.fac-datos div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;font-size:13px;border-top:1px solid var(--border);}
+.fac-datos div:first-child{border-top:0;}
+.fac-datos span{color:var(--muted);flex:none;}
+.fac-datos b{text-align:right;overflow-wrap:anywhere;}
 .prod-fac{margin:0 18px 16px;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:#fff;}
 .prod-fac.parcial{border-color:#e8c46a;}
 .prod-fac-h{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 12px;background:var(--green-light);color:var(--green-dark);font-size:13px;}
