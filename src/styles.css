@@ -297,6 +297,7 @@ label{font-size:12px;font-weight:600;color:var(--muted);display:block;margin-bot
 .gps-actions{display:flex;gap:6px;flex-wrap:wrap;}
 .panel-aviso{border-left:6px solid var(--amber);}
 .aviso-planilla .btn{width:100%;margin-top:6px;}
+.aviso-planilla .hint{margin:8px 0 2px;}
 
 /* tarjeta de bienvenida */
 .hero{background:linear-gradient(160deg,#0b1f5c,#1d4ed8 70%,#2f6bff);border-radius:26px;padding:20px 20px 18px;color:#fff;margin-bottom:18px;box-shadow:0 12px 30px rgba(29,78,216,.3);position:relative;overflow:hidden;}
