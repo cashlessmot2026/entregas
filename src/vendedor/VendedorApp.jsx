@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { vendApi, faltaSql } from "../lib/supabase.js";
 import { money, todayStr } from "../lib/utils.js";
 import { useCerrarConAtras } from "../lib/atras.js";
+import TablaProductos from "../components/TablaProductos.jsx";
 
 /* Página de los vendedores (/vendedores/): consulta de sus facturas organizadas por ruta. Solo lectura. */
 const CLAVE = "rl_vendedor";
@@ -97,10 +98,13 @@ function Detalle({ sesion, rutaId, numero, onClose }) {
               <Linea k="Cliente" v={d.cliente} />
               <Linea k="Razón social" v={d.razon_social} />
               <Linea k="Sucursal" v={d.sucursal} />
-              <Linea k="Dirección" v={[d.direccion, d.barrio, d.ciudad].filter(Boolean).join(", ")} />
+              <Linea k="Dirección" v={d.direccion} />
+              <Linea k="Barrio" v={d.barrio} />
+              <Linea k="Ciudad" v={d.ciudad} />
               <Linea k="Teléfono" v={d.telefono} />
-              <Linea k="Unidades" v={d.cantidad_inv} />
+              <Linea k="Total de unidades" v={d.cantidad_inv} />
             </section>
+            <TablaProductos productos={d.productos} />
             <section>
               <h4>💰 Valores y pago</h4>
               <Linea k="Valor factura" v={money(d.valor)} />

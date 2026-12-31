@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, useDeferredValue } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, useDeferredValue } from "react";
 import { useStore } from "../store.jsx";
 import { normText, money, getPosition, faltaComprobante } from "../lib/utils.js";
 import { facturaSaldoAPagar } from "../lib/calc.js";
 import { useClientesGps, gpsDeCliente } from "../lib/gpsClientes.js";
+import { barriosDeRuta, claveBarrio, ordenarPorBarrio } from "../lib/barrios.js";
 import FacturaCard, { FacturaPopup } from "./FacturaCard.jsx";
 
 const ESTADO_CHIPS = ["TODOS", "OK", "Dev Parcial", "Dev Total", "Reenvío"];
@@ -56,16 +57,36 @@ function ordenarPorCercania(facturas, coordsDe, miPos) {
   return { orden, info };
 }
 
+function TituloBarrio({ titulo, b, elegido, onComenzar }) {
+  if (titulo === "ENTREGADAS") return <div className="barrio-h hecho"><b>✔ Entregadas</b></div>;
+  return (
+    <div className="barrio-h">
+      <div><b>🏘️ {b.nombre}</b><small>{b.ciudad ? b.ciudad + " · " : ""}{b.pendientes} pendiente(s) de {b.total}</small></div>
+      {elegido ? <span className="badge badge-ok">🏁 Inicio</span>
+        : <button type="button" className="btn btn-xs btn-outline" onClick={() => onComenzar(titulo)}>Comenzar aquí</button>}
+    </div>
+  );
+}
+
 export default function Entregas({ filtro, setFiltro }) {
   const { state } = useStore();
   const [abierta, setAbierta] = useState(null);
-  const [modoOrden, setModoOrden] = useState(() => localStorage.getItem("rl_orden_facturas") || "cerca");
+  const [modoOrden, setModoOrden] = useState(() => localStorage.getItem("rl_orden_ruta") || "barrio");
+  // barrio por el que el auxiliar quiere comenzar (vale solo para esta ruta)
+  const claveRuta = state.route.rutaId || state.route.planilla || "";
+  const [inicio, setInicio] = useState(() => { try { return JSON.parse(localStorage.getItem("rl_barrio_inicio")) || {}; } catch { return {}; } });
+  const barrioInicio = inicio.ruta === claveRuta ? inicio.barrio : "";
   const [miPos, setMiPos] = useState(null);
   const { facturas, devoluciones } = state;
   const busqueda = useDeferredValue(filtro.busqueda);
   const gpsSrv = useClientesGps(state.session);
 
-  const cambiarOrden = (m) => { setModoOrden(m); localStorage.setItem("rl_orden_facturas", m); };
+  const cambiarOrden = (m) => { setModoOrden(m); localStorage.setItem("rl_orden_ruta", m); };
+  const comenzarPor = (barrio) => {
+    const v = { ruta: claveRuta, barrio };
+    setInicio(v);
+    localStorage.setItem("rl_barrio_inicio", JSON.stringify(v));
+  };
 
   /* GPS de cada factura (el de la entrega, el registrado del cliente o uno aproximado por el nombre) */
   const { porNombre, porNucleo } = gpsSrv;
@@ -84,16 +105,20 @@ export default function Entregas({ filtro, setFiltro }) {
   // Si todavía no hay ningún cliente visitado con GPS, se parte de la ubicación del celular
   const hayVisitadoConGps = useMemo(() => facturas.some((f) => f.confirmada && coords[f.id]), [facturas, coords]);
   useEffect(() => {
-    if (modoOrden !== "cerca" || hayVisitadoConGps || miPos || !facturas.length) return;
+    if (modoOrden === "planilla" || hayVisitadoConGps || miPos || !facturas.length) return;
     let vivo = true;
     getPosition(8000).then((p) => { if (vivo) setMiPos(p); }).catch(() => {});
     return () => { vivo = false; };
   }, [modoOrden, hayVisitadoConGps, miPos, facturas.length]);
 
   const ordenado = useMemo(() => {
-    if (modoOrden !== "cerca") return { orden: facturas, info: {} };
+    if (modoOrden === "planilla") return { orden: facturas, info: {} };
+    if (modoOrden === "barrio") return ordenarPorBarrio(facturas, (f) => coords[f.id], miPos, barrioInicio, distancia);
     return ordenarPorCercania(facturas, (f) => coords[f.id], miPos);
-  }, [facturas, coords, miPos, modoOrden]);
+  }, [facturas, coords, miPos, modoOrden, barrioInicio]);
+
+  const barrios = useMemo(() => barriosDeRuta(facturas), [facturas]);
+  const porBarrio = useMemo(() => new Map(barrios.map((b) => [b.key, b])), [barrios]);
 
   const clientesRuta = useMemo(
     () => Array.from(new Set(facturas.map((f) => f.cliente.trim()).filter(Boolean))).sort(),
@@ -121,7 +146,8 @@ export default function Entregas({ filtro, setFiltro }) {
     if (term) {
       l = l.filter((f) => {
         const n = normText(f.numero);
-        return n.includes(term) || n.endsWith(term) || normText(f.cliente).includes(term) || normText(f.sucursal).includes(term);
+        return n.includes(term) || n.endsWith(term) || normText(f.cliente).includes(term) || normText(f.sucursal).includes(term)
+          || normText(f.barrio).includes(term) || normText(f.direccion).includes(term);
       });
     }
     return l;
@@ -151,7 +177,7 @@ export default function Entregas({ filtro, setFiltro }) {
             type="search"
             value={filtro.busqueda}
             onChange={(e) => set({ busqueda: e.target.value })}
-            placeholder="🔍 Buscar por número de factura (o últimos dígitos) o nombre del cliente..."
+            placeholder="🔍 Buscar por número de factura (o últimos dígitos) o cliente, barrio o dirección..."
           />
         </div>
         <div className="filters-bar">
@@ -184,28 +210,46 @@ export default function Entregas({ filtro, setFiltro }) {
             )}
           </div>
           <div className="chip-group">
+            <span className={"chip" + (modoOrden === "barrio" ? " active" : "")} onClick={() => cambiarOrden("barrio")}>🏘️ Por barrio</span>
             <span className={"chip" + (modoOrden === "cerca" ? " active" : "")} onClick={() => cambiarOrden("cerca")}>🧭 Por cercanía</span>
             <span className={"chip" + (modoOrden === "planilla" ? " active" : "")} onClick={() => cambiarOrden("planilla")}>📋 Orden de planilla</span>
           </div>
           <span className="count-lbl">{lista.length} factura(s) · {money(totalLista)} a recaudar</span>
         </div>
+        {modoOrden === "barrio" && barrios.length > 1 && (
+          <div className="barrio-inicio">
+            <label htmlFor="barrio-inicio">🏁 Comenzar la ruta por el barrio</label>
+            <select id="barrio-inicio" className="inp" value={porBarrio.has(barrioInicio) ? barrioInicio : ""} onChange={(e) => comenzarPor(e.target.value)}>
+              <option value="">Automático (el más cercano)</option>
+              {[...barrios].sort((a, b) => a.ciudad.localeCompare(b.ciudad) || a.nombre.localeCompare(b.nombre)).map((b) => (
+                <option key={b.key} value={b.key}>{b.nombre}{b.ciudad ? " — " + b.ciudad : ""} ({b.pendientes ? b.pendientes + " pendiente" + (b.pendientes > 1 ? "s" : "") : "terminado"})</option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {!lista.length ? (
           <div className="empty">
             {facturas.length ? "Ninguna factura coincide con la búsqueda o los filtros." : "No hay facturas. Cuando el administrador cargue tu ruta aparecerá aquí (usa «Buscar mi ruta» en el Panel general)."}
           </div>
         ) : (
-          lista.map((f) => (
-            <FacturaCard
-              key={f.id}
-              f={f}
-              onOpen={abrir}
-              orden={ordenado.info[f.id]}
-              saldo={facturaSaldoAPagar(f, devoluciones)}
-              facturasDelCliente={facturasPorCliente[normText(f.cliente)] || 0}
-              onFiltrarCliente={filtrarCliente}
-            />
-          ))
+          lista.map((f, i) => {
+            const grupo = (x) => (x.confirmada ? "ENTREGADAS" : claveBarrio(x));
+            const titulo = modoOrden === "barrio" && (!i || grupo(lista[i - 1]) !== grupo(f)) ? grupo(f) : null;
+            return (
+              <Fragment key={f.id}>
+                {titulo && <TituloBarrio titulo={titulo} b={porBarrio.get(titulo)} elegido={titulo === barrioInicio} onComenzar={comenzarPor} />}
+                <FacturaCard
+                  f={f}
+                  onOpen={abrir}
+                  orden={ordenado.info[f.id]}
+                  saldo={facturaSaldoAPagar(f, devoluciones)}
+                  facturasDelCliente={facturasPorCliente[normText(f.cliente)] || 0}
+                  onFiltrarCliente={filtrarCliente}
+                />
+              </Fragment>
+            );
+          })
         )}
       </div>
       {facAbierta && (

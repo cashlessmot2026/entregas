@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import EfectivoContado from "../components/EfectivoContado.jsx";
 import { useStore, useToast } from "../store.jsx";
 import { auxApi } from "../lib/supabase.js";
 import { CUADRE_BUCKETS } from "../lib/constants.js";
@@ -153,6 +154,8 @@ export default function Historial() {
                     <tr className="cuadre-sum highlight"><td>Total a legalizar</td><td></td><td>{money(c.totalALegalizar)}</td></tr>
                   </tbody>
                 </table>
+
+                <EfectivoContado ruta={r} />
 
                 <h4 style={{ margin: "12px 0 4px" }}>Facturas</h4>
                 <div style={{ overflowX: "auto" }}>

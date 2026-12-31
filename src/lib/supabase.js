@@ -2,7 +2,7 @@
    RPC que validan en el servidor la contraseña del admin o el usuario + PIN del auxiliar.
    Si al guardar la ruta no hay internet, queda en cola (IndexedDB) y se reintenta sola. */
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./constants.js";
-import { computeCuadre, facturaValor, facturaTotalDescuentos, facturaDevParcialValor, facturaSaldoAPagar } from "./calc.js";
+import { computeCuadre, efectivoContado, facturaValor, facturaTotalDescuentos, facturaDevParcialValor, facturaSaldoAPagar } from "./calc.js";
 import { getPending, setPending } from "./storage.js";
 import { normReenvio, normFuera } from "./utils.js";
 
@@ -68,6 +68,7 @@ export const adminApi = {
   asignarReenvio: (pass, numero, rutaDestino, reasignar) => rpc("admin_asignar_reenvio", {
     p_pass: pass, p_numero: numero, p_ruta_destino: rutaDestino, p_reasignar: !!reasignar
   }),
+  revisarProductos: (pass, nombres) => rpc("admin_revisar_productos", { p_pass: pass, p_nombres: nombres }),
   quitarFactura: (pass, rutaId, numero) => rpc("admin_quitar_factura", { p_pass: pass, p_ruta_id: rutaId, p_numero: numero }),
   listarVendedores: (pass) => rpc("admin_listar_vendedores", { p_pass: pass }),
   guardarVendedor: (pass, v) => rpc("admin_guardar_vendedor", { p_pass: pass, p_id: v.id, p_usuario: v.usuario, p_pin: v.pin || "", p_activo: v.activo !== false }),
@@ -131,7 +132,8 @@ export function buildRutaSnapshot(state, { cerrar = true, completo = false } = {
     facturas: state.facturas,
     devoluciones: state.devoluciones,
     reenvios: state.reenvios,
-    fueraPicking: state.fueraPicking || []
+    fueraPicking: state.fueraPicking || [],
+    calcEfectivo: state.calcEfectivo || {}
   };
 }
 
@@ -149,6 +151,7 @@ export function snapshotToPayload(snap) {
     valor_total_planilla: cuadre.valorTotalPlanilla,
     total_a_legalizar: cuadre.totalALegalizar,
     total_efectivo: cuadre.totalEfectivo,
+    efectivo_contado: snap.cerrar ? efectivoContado(snap.calcEfectivo) : null, // se guarda al terminar la ruta
     // Retenciones guarda además qué facturas son (número y valor), para ponerlas en la NOTA del cuadre
     cuadre: Object.fromEntries(Object.entries(cuadre.buckets).map(([k, b]) => [k, k === "Retenciones" || k === "Reenvío" || k === "Dev Totales"
       ? { count: b.count, valor: b.valor, facturas: b.facturas.map((x) => ({ numero: x.numero, valor: x.valor })) }
@@ -162,6 +165,7 @@ export function snapshotToPayload(snap) {
       razon_social: f.razonSocial || "",
       cantidad_inv: f.cantidadInv ? Number(f.cantidadInv) : null,
       valor_neto: f.valorNeto ? Number(f.valorNeto) : null,
+      productos: f.productos && f.productos.length ? f.productos : null,
       vendedor: f.vendedor || "",
       direccion: f.direccion || "",
       barrio: f.barrio || "",

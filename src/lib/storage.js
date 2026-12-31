@@ -1,6 +1,6 @@
 /* Persistencia en IndexedDB (aguanta fotos de comprobantes y firmas, a diferencia de localStorage).
    Si IndexedDB no está disponible se usa localStorage como respaldo. */
-import { uid, num, todayStr } from "./utils.js";
+import { uid, num, todayStr, normProductos } from "./utils.js";
 import { VENDEDORES_DEFAULT } from "./constants.js";
 import PRODUCTOS_SEED from "../data/productos-seed.json";
 
@@ -96,6 +96,7 @@ export function migrateFactura(f) {
     transferenciaFoto: f.transferenciaFoto || null,
     comprobanteServidor: !!f.comprobanteServidor, // ya hay comprobante guardado en el servidor
     razonSocial: f.razonSocial || "",
+    productos: normProductos(f.productos),
     cantidadInv: num(f.cantidadInv),
     valorNeto: num(f.valorNeto),
     clienteDev: f.clienteDev || "",

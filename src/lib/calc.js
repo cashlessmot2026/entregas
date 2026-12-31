@@ -1,5 +1,5 @@
 import { num } from "./utils.js";
-import { CUADRE_BUCKETS, FORMA_MIXTA } from "./constants.js";
+import { CUADRE_BUCKETS, DENOMINACIONES_EFECTIVO, FORMA_MIXTA } from "./constants.js";
 
 /* ---------- CALCULOS DE FACTURA ---------- */
 export function facturaValor(f) {
@@ -84,6 +84,18 @@ export function computeCuadre(facturas, devoluciones) {
     valorTotalPlanilla,
     sinFormaPago,
     sinValor: facturas.filter((f) => !facturaValor(f))
+  };
+}
+
+/* Dinero contado en la calculadora de billetes. null = no se ha usado en esta ruta */
+export function totalContado(billetes) {
+  return DENOMINACIONES_EFECTIVO.reduce((s, d) => s + d * num((billetes || {})[d]), 0);
+}
+export function efectivoContado(calc) {
+  if (!calc || !Object.keys(calc).length) return null;
+  return {
+    billetes: Object.fromEntries(DENOMINACIONES_EFECTIVO.filter((d) => num(calc[d])).map((d) => [d, num(calc[d])])),
+    total: totalContado(calc)
   };
 }
 

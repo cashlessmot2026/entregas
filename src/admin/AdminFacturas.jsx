@@ -2,6 +2,7 @@ import { fotosPago } from "../lib/utils.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminApi } from "../lib/supabase.js";
 import { fmtMoney } from "./analytics.js";
+import TablaProductos from "../components/TablaProductos.jsx";
 
 const ESTADOS = ["OK", "Dev Parcial", "Dev Total", "Reenvío", "Pendiente"];
 const BADGE = { OK: "b-green", "Dev Parcial": "b-orange", "Dev Total": "b-red", "Reenvío": "b-blue", Pendiente: "b-gray" };
@@ -57,7 +58,9 @@ export function DetalleFactura({ pass, item, onClose }) {
               <Linea k="Cantidad inv." v={d.cantidad_inv} />
               <Linea k="Valor neto" v={d.valor_neto != null ? fmtMoney(d.valor_neto) : ""} />
               <Linea k="Vendedor" v={d.vendedor} />
-              <Linea k="Dirección" v={[d.direccion, d.barrio, d.ciudad].filter(Boolean).join(", ")} />
+              <Linea k="Dirección" v={d.direccion} />
+              <Linea k="Barrio" v={d.barrio} />
+              <Linea k="Ciudad" v={d.ciudad} />
               <Linea k="Teléfono" v={d.telefono} />
             </section>
             <section>
@@ -86,6 +89,7 @@ export function DetalleFactura({ pass, item, onClose }) {
                 </table>
               )}
             </section>
+            <TablaProductos productos={d.productos} />
             {(d.firma_digital || d.comprobante_pago) && (
               <section className="dt-media">
                 {d.firma_digital && <div><h4>✍️ Firma del cliente</h4><img src={d.firma_digital} alt="firma" /></div>}

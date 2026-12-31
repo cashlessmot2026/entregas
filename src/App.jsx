@@ -3,6 +3,8 @@ import { useStore, useToast } from "./store.jsx";
 import { SECTIONS } from "./lib/constants.js";
 import { buildRutaSnapshot, guardarRuta, syncPending, sincronizarAvance, auxApi, subidasAqui, errorDeSubida } from "./lib/supabase.js";
 import { getPending } from "./lib/storage.js";
+import { computeCuadre, efectivoContado } from "./lib/calc.js";
+import { money } from "./lib/utils.js";
 import { useSeguimiento } from "./lib/seguimiento.js";
 import Login from "./components/Login.jsx";
 import ErrorBoundary from "./components/ErrorBoundary.jsx";
@@ -229,6 +231,7 @@ export default function App() {
   const reenviosSt = state && state.reenvios;
   const fueraSt = state && state.fueraPicking;
   const terminada = state && state.route.terminada;
+  const calcSt = terminada ? state.calcEfectivo : null; // con la ruta terminada, corregir el conteo también se guarda
   const primera = useRef(true);
   useEffect(() => {
     if (!usuario || !rutaId) return;
@@ -242,7 +245,7 @@ export default function App() {
       await subirAvance();
     }, terminada ? 6000 : 4000);
     return () => clearTimeout(t);
-  }, [usuario, rutaId, facturasSt, devolucionesSt, reenviosSt, fueraSt, terminada, actions, subirAvance]);
+  }, [usuario, rutaId, facturasSt, devolucionesSt, reenviosSt, fueraSt, calcSt, terminada, actions, subirAvance]);
 
   const navigate = useCallback((id) => {
     setSection(id);
@@ -284,7 +287,12 @@ export default function App() {
   const terminarRuta = async () => {
     if (!state.facturas.length && !state.reenvios.length) { toast("No hay facturas en la ruta", "error"); return; }
     const pend = state.facturas.filter((f) => !f.confirmada).length;
-    const msg = (pend ? `Hay ${pend} factura(s) sin confirmar.\n` : "") + "Se guardará la ruta tal como está. Después podrás seguir editando las facturas si lo necesitas. ¿Terminar la ruta?";
+    const contado = efectivoContado(state.calcEfectivo);
+    const efectivoRuta = computeCuadre(state.facturas, state.devoluciones).totalEfectivo;
+    const msg = (pend ? `Hay ${pend} factura(s) sin confirmar.\n` : "")
+      + (contado ? `Dinero contado en la calculadora: ${money(contado.total)} (efectivo de la ruta: ${money(efectivoRuta)}). Se guardará con la ruta.\n`
+        : efectivoRuta ? `No has contado el dinero en la calculadora de billetes (efectivo de la ruta: ${money(efectivoRuta)}).\n` : "")
+      + "Se guardará la ruta tal como está. Después podrás seguir editando las facturas si lo necesitas. ¿Terminar la ruta?";
     if (!confirm(msg)) return;
     setGuardando(true);
     const snap = buildRutaSnapshot(state);

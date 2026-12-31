@@ -1,8 +1,9 @@
 /* Carga del reporte de rutas (ej. "RUTA - 2026-10-17.xls").
    Se leen: Fecha planilla, Vehículo, Nombre conductor, Nro documento, Desc. sucursal despacho (= nombre del negocio),
    Razón social cliente despacho (= nombre que va en el formato de devolución), Cantidad inv., Valor neto,
-   Nombre vendedor, Nro documento planilla. El reporte trae una fila por producto: la cantidad y el valor neto
-   se suman por factura. El resto de columnas se ignora. Un mismo archivo puede traer varias planillas
+   Nombre vendedor, Nro documento planilla, Direccion1, Barrio, Desc. ciudad y Desc. item (producto).
+   El reporte trae una fila por producto: la factura queda con su lista de productos (cantidad y valor de cada uno)
+   y la cantidad y el valor neto se suman por factura. El resto de columnas se ignora. Un mismo archivo puede traer varias planillas
    (una por vehículo): se agrupan para que el auxiliar elija la suya. */
 import { normHeader, uid, num } from "./utils.js";
 import { PLANTILLA_COLUMNAS } from "./constants.js";
@@ -18,6 +19,10 @@ const HEADER_CANDIDATES = {
   razon: ["razonsocialclientedespacho", "razonsocialcliente", "razonsocial"],
   cantidad: ["cantidadinv", "cantidadinventario", "cantidad"],
   valorNeto: ["valorneto", "neto"],
+  item: ["descitem", "descripcionitem", "item", "descproducto", "producto"],
+  direccion: ["direccion1", "direccion", "direcciondespacho"],
+  barrio: ["barrio", "descbarrio"],
+  ciudad: ["descciudad", "ciudad", "municipio"],
   vendedor: ["nombrevendedor", "vendedor", "nomvendedor", "asesor", "asesorcomercial"],
   planilla: ["nrodocumentoplanilla", "numerodocumentoplanilla", "documentoplanilla", "numeroplanilla", "nroplanilla", "noplanilla", "planilla", "numplanilla"]
 };
@@ -56,6 +61,16 @@ function formatFecha(v) {
 
 const cleanDoc = (v) => String(v == null ? "" : v).trim().replace(/\.0+$/, "");
 
+const texto = (v) => String(v == null ? "" : v).trim().replace(/\s+/g, " ");
+
+/* Suma la fila a la lista de productos de la factura (el mismo producto repetido queda en una sola línea) */
+function sumarProducto(productos, nombre, cantidad, valor) {
+  if (!nombre) return;
+  const p = productos.find((x) => x.nombre === nombre);
+  if (p) { p.cantidad += cantidad; p.valor = Math.round((p.valor + valor) * 100) / 100; }
+  else productos.push({ nombre, cantidad, valor: Math.round(valor * 100) / 100 });
+}
+
 export async function parsePlanillaExcel(file) {
   const XLSX = await loadXlsx();
   const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
@@ -84,8 +99,9 @@ export async function parsePlanillaExcel(file) {
     if (vistos.has(numero)) {
       const fa = vistos.get(numero);
       fa.cantidadInv += nume(get(row, "cantidad"));
-      fa.valorNeto += nume(get(row, "valorNeto"));
+      fa.valorNeto = Math.round((fa.valorNeto + nume(get(row, "valorNeto"))) * 100) / 100;
       fa.valorFactura = Math.round(fa.valorNeto);
+      sumarProducto(fa.productos, texto(get(row, "item")), nume(get(row, "cantidad")), nume(get(row, "valorNeto")));
       return;
     }
     const planilla = cleanDoc(get(row, "planilla"));
@@ -110,9 +126,10 @@ export async function parsePlanillaExcel(file) {
       cantidadInv: nume(get(row, "cantidad")),
       valorNeto: nume(get(row, "valorNeto")),
       vendedor: String(get(row, "vendedor") || "").trim().toUpperCase(),
-      direccion: "",
-      barrio: "",
-      ciudad: "",
+      direccion: texto(get(row, "direccion")),
+      barrio: texto(get(row, "barrio")),
+      ciudad: texto(get(row, "ciudad")),
+      productos: [],
       telefono: "",
       valorFactura: Math.round(nume(get(row, "valorNeto"))),
       descuentos: [],
@@ -137,6 +154,7 @@ export async function parsePlanillaExcel(file) {
       refLat: null,
       refLng: null
     };
+    sumarProducto(nueva.productos, texto(get(row, "item")), nueva.cantidadInv, nueva.valorNeto);
     vistos.set(numero, nueva);
     grupos.get(key).facturas.push(nueva);
   });
@@ -148,8 +166,9 @@ export async function parsePlanillaExcel(file) {
 
 export const PLANTILLA_EJEMPLO = [
   PLANTILLA_COLUMNAS,
-  [new Date(2026, 9, 16), "BHK744", "LOPEZ SANCHEZ VICTOR HUGO", "FVE-00110716", "INVERSIONES Y CONSTRUCCIONES 3H SAS", "MONTERO CARO CHRISTIAN HAROLD", 4, 206400, "BARROS ROCA JULIETH PAOLA", "1PL-00004853"],
-  [new Date(2026, 9, 16), "BHK744", "LOPEZ SANCHEZ VICTOR HUGO", "FVE-00110798", "COURTYARD BY MARRIOTT SANTA MARTA", "ELGUEDO GONZALEZ MARIA JOSE", 2, 103200, "BARROS ROCA JULIETH PAOLA", "1PL-00004853"]
+  [new Date(2026, 9, 16), "BHK744", "LOPEZ SANCHEZ VICTOR HUGO", "FVE-00000001", "AASA 24 TETRA 1050", "TIENDA EJEMPLO UNO", "CLIENTE EJEMPLO UNO", "CR 5 10 20", "CENTRO", "Santa Marta", 4, 206400, "VENDEDOR EJEMPLO", "1PL-00000001"],
+  [new Date(2026, 9, 16), "BHK744", "LOPEZ SANCHEZ VICTOR HUGO", "FVE-00000001", "ANTIOQUEÑO SIN AZUCAR 24 750", "TIENDA EJEMPLO UNO", "CLIENTE EJEMPLO UNO", "CR 5 10 20", "CENTRO", "Santa Marta", 2, 85000, "VENDEDOR EJEMPLO", "1PL-00000001"],
+  [new Date(2026, 9, 16), "BHK744", "LOPEZ SANCHEZ VICTOR HUGO", "FVE-00000002", "RON MEDELLIN 3 AÑOS X 750", "TIENDA EJEMPLO DOS", "CLIENTE EJEMPLO DOS", "CL 12 8 30", "PESCAITO", "Santa Marta", 2, 95500, "VENDEDOR EJEMPLO", "1PL-00000001"]
 ];
 
 export async function descargarPlantilla() {

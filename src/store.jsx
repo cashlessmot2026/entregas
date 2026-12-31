@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { loadState, saveStateDebounced, saveStateNow, emptyRoute, migrateFactura } from "./lib/storage.js";
-import { uid, num, normText, normReenvio, normFuera, esFuera } from "./lib/utils.js";
+import { uid, num, normText, normReenvio, normFuera, esFuera, normProductos } from "./lib/utils.js";
+import { DENOMINACIONES_EFECTIVO } from "./lib/constants.js";
 
 const StoreCtx = createContext(null);
 const ToastCtx = createContext(() => {});
@@ -80,7 +81,7 @@ function facturaDeServidor(rf, r) {
     planilla: rf.planilla || r.planilla || "", cliente: rf.cliente || rf.sucursal || "", vendedor: (rf.vendedor || "").toUpperCase(),
     direccion: rf.direccion || "", barrio: rf.barrio || "", ciudad: rf.ciudad || "", telefono: rf.telefono || "",
     refLat: rf.ref_lat, refLng: rf.ref_lng,
-    razonSocial: rf.razon_social || "", cantidadInv: rf.cantidad_inv, valorNeto: rf.valor_neto,
+    razonSocial: rf.razon_social || "", cantidadInv: rf.cantidad_inv, valorNeto: rf.valor_neto, productos: rf.productos,
     // avance guardado en el servidor (si la ruta ya se había trabajado o terminado)
     valorFactura: rf.valor_factura, descuentos: Array.isArray(rf.descuentos) ? rf.descuentos : [], retencion: rf.retencion,
     saldoFavor: rf.saldo_favor, formaPago: rf.forma_pago || "", mixtoTransferencia: rf.mixto_transferencia, mixtoEfectivo: rf.mixto_efectivo,
@@ -110,6 +111,9 @@ function devolucionesDeServidor(r, facturas) {
     valor: Number(d.valor) || 0, firma: d.firma || null
   }));
 }
+
+/* dinero contado que se guardó al terminar la ruta -> casillas de la calculadora */
+const calcDeServidor = (r) => (r.efectivo_contado && r.efectivo_contado.billetes) || {};
 
 const reenviosDeServidor = (r) => (r.reenvios || []).filter((z) => !esFuera(z)).map((z) => ({ id: uid("rz"), ...normReenvio(z), fecha: z.fecha || r.fecha }));
 const fueraDeServidor = (r) => (r.reenvios || []).filter(esFuera).map((z) => ({ id: uid("fp"), ...normFuera(z), fecha: z.fecha || r.fecha }));
@@ -174,7 +178,7 @@ function createActions(set, get) {
           devoluciones,
           reenvios,
           fueraPicking: fueraDeServidor(r),
-          calcEfectivo: {}
+          calcEfectivo: calcDeServidor(r)
         };
       });
     },
@@ -201,6 +205,7 @@ function createActions(set, get) {
           devoluciones,
           reenvios: reenviosDeServidor(r),
           fueraPicking: fueraDeServidor(r),
+          calcEfectivo: r.efectivo_contado ? calcDeServidor(r) : s.calcEfectivo,
           route: { ...s.route, syncedAt: r.actualizado_at || s.route.syncedAt || "", dirty: false, terminada: r.estado === "cerrada" && !s.route.reabrir }
         };
       });
@@ -228,6 +233,7 @@ function createActions(set, get) {
           ...s, devoluciones, facturas: datosDevTotal(facturas0, devoluciones),
           reenvios: [...s.reenvios, ...faltan(reenviosDeServidor(r), s.reenvios)],
           fueraPicking: [...(s.fueraPicking || []), ...fueraNueva],
+          calcEfectivo: Object.keys(s.calcEfectivo || {}).length ? s.calcEfectivo : calcDeServidor(r),
           route: { ...s.route, syncedAt: r.actualizado_at || "", terminada: s.route.terminada || (r.estado === "cerrada" && !s.route.reabrir) }
         };
       });
@@ -254,6 +260,20 @@ function createActions(set, get) {
       // facturas que el celular ya tenía y a las que el admin les cargó después la razón social, cantidad y valor neto
       const porNumero = new Map((r.facturas || []).map((rf) => [String(rf.numero), rf]));
       const faltan = get().facturas.some((f) => !f.razonSocial && porNumero.get(String(f.numero))?.razon_social);
+      // lo mismo con los productos, la dirección, el barrio y la ciudad
+      const sinProductos = (f) => !f.productos.length && normProductos(porNumero.get(String(f.numero))?.productos).length > 0;
+      if (get().facturas.some(sinProductos)) {
+        set((s) => ({
+          ...s,
+          facturas: s.facturas.map((f) => {
+            if (!sinProductos(f)) return f;
+            const rf = porNumero.get(String(f.numero));
+            return { ...f, productos: normProductos(rf.productos), cantidadInv: num(rf.cantidad_inv) || f.cantidadInv, valorNeto: num(rf.valor_neto) || f.valorNeto,
+              valorFactura: num(f.valorFactura) ? f.valorFactura : num(rf.valor_factura),
+              direccion: f.direccion || rf.direccion || "", barrio: f.barrio || rf.barrio || "", ciudad: f.ciudad || rf.ciudad || "" };
+          })
+        }));
+      }
       if (faltan) {
         set((s) => ({
           ...s,
@@ -321,7 +341,7 @@ function createActions(set, get) {
           vendedores = addVendedorTo(vendedores, f.vendedor);
           // si el cliente ya está registrado se traen su dirección y teléfono
           const cli = findCliente(clientes, f.cliente);
-          const full = cli ? { ...f, direccion: cli.direccion || "", barrio: cli.barrio || "", telefono: cli.telefono || "" } : f;
+          const full = cli ? { ...f, direccion: f.direccion || cli.direccion || "", barrio: f.barrio || cli.barrio || "", telefono: cli.telefono || "" } : f;
           clientes = upsertCliente(clientes, full);
           return full;
         });
@@ -498,7 +518,8 @@ function createActions(set, get) {
       set((s) => ({ ...s, calcEfectivo: { ...s.calcEfectivo, [den]: num(value) } }));
     },
     clearCalc() {
-      set((s) => ({ ...s, calcEfectivo: {} }));
+      // queda en ceros (no vacía) para que en una ruta terminada también se borre lo guardado
+      set((s) => ({ ...s, calcEfectivo: Object.fromEntries(DENOMINACIONES_EFECTIVO.map((d) => [d, 0])) }));
     }
   };
 }

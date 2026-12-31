@@ -40,8 +40,8 @@ export const DENOMINACIONES_EFECTIVO = [50, 100, 200, 500, 1000, 2000, 5000, 100
 
 /* Plantilla de carga (reporte "RUTA - aaaa-mm-dd.xls"): solo se leen estas columnas */
 export const PLANTILLA_COLUMNAS = [
-  "Fecha planilla", "Vehículo", "Nombre conductor", "Nro documento",
-  "Desc. sucursal despacho", "Razón social cliente despacho", "Cantidad inv.", "Valor neto",
+  "Fecha planilla", "Vehículo", "Nombre conductor", "Nro documento", "Desc. item",
+  "Desc. sucursal despacho", "Razón social cliente despacho", "Direccion1", "Barrio", "Desc. ciudad", "Cantidad inv.", "Valor neto",
   "Nombre vendedor", "Nro documento planilla"
 ];
 

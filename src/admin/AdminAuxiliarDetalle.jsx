@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { adminApi } from "../lib/supabase.js";
 import { CUADRE_BUCKETS } from "../lib/constants.js";
 import { fmtMoney } from "./analytics.js";
+import EfectivoContado from "../components/EfectivoContado.jsx";
 import MapaBox from "./MapaBox.jsx";
 
 const MapaGps = lazy(() => import("./MapaGps.jsx"));
@@ -137,6 +138,7 @@ export default function AdminAuxiliarDetalle({ pass, aux, onBack, toast }) {
                     <tr key={r.id + "d"}><td colSpan={9}>
                       <table className="tbl"><thead><tr><th>Concepto</th><th>Cta. facturas</th><th>Valor</th></tr></thead>
                         <tbody>{CUADRE_BUCKETS.map((b) => <tr key={b}><td>{b}</td><td>{c.buckets[b].count}</td><td>{fmtMoney(c.buckets[b].valor)}</td></tr>)}</tbody></table>
+                      <EfectivoContado ruta={r} clase="tbl" />
                       {splitReenvios(r.reenvios).fuera.length > 0 && (
                         <>
                           <h4 style={{ margin: "10px 0 4px" }}>🧾 Facturas fuera de picking (registro, no suman al cuadre)</h4>

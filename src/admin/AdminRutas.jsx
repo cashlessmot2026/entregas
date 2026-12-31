@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { adminApi } from "../lib/supabase.js";
+import { adminApi, faltaSql } from "../lib/supabase.js";
 import { parsePlanillaExcel, descargarPlantilla } from "../lib/excel.js";
-import { normText } from "../lib/utils.js";
+import { money, normText } from "../lib/utils.js";
+import { barriosDeRuta } from "../lib/barrios.js";
 import { vehiculos } from "./analytics.js";
 import { Progress } from "./charts.jsx";
 
@@ -15,6 +16,24 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
   const [subiendo, setSubiendo] = useState(false);
   const [resultado, setResultado] = useState(null);
   const [q, setQ] = useState("");
+  const [revision, setRevision] = useState(null); // productos del archivo comparados con el catálogo
+
+  const revisar = async (g) => {
+    setRevision(null);
+    // nombre -> precio (valor / unidades; el mayor si sale con varios precios, igual que en el servidor)
+    const precios = new Map();
+    g.forEach((x) => x.facturas.forEach((f) => f.productos.forEach((p) =>
+      precios.set(p.nombre, Math.max(precios.get(p.nombre) || 0, p.cantidad ? Math.round(p.valor / p.cantidad) : 0)))));
+    if (!precios.size) { setRevision({ error: "El archivo no trae la columna «Desc. item»: las facturas quedarán sin la lista de productos." }); return; }
+    try {
+      const l = await adminApi.revisarProductos(pass, [...precios.keys()]);
+      setRevision({ total: precios.size, nuevos: l.filter((x) => !x.codigo).map((x) => ({ ...x, precio: precios.get(x.nombre) })) });
+    } catch (e) {
+      setRevision({ error: faltaSql(e)
+        ? "Falta ejecutar supabase/schema.sql en Supabase. Si publicas ahora, las facturas quedan sin productos, dirección ni barrio (después puedes ejecutarlo y volver a subir este archivo para completarlas)."
+        : "No se pudieron comparar los productos con el catálogo: " + e.message });
+    }
+  };
 
   useEffect(() => { adminApi.listarAuxiliares(pass).then(setAuxs).catch(() => {}); }, [pass, resultado]);
   const auxPorNombre = useMemo(() => new Map(auxs.map((a) => [nn(a.nombre), a])), [auxs]);
@@ -25,7 +44,7 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
     if (!file) return;
     try {
       const g = await parsePlanillaExcel(file);
-      setGrupos(g); setArchivo(file.name); setResultado(null);
+      setGrupos(g); setArchivo(file.name); setResultado(null); revisar(g);
     } catch (err) { toast(err.message, "error"); }
   };
 
@@ -35,7 +54,8 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
       const rutas = grupos.map((g) => ({
         fecha: g.route.fecha || null, placa: g.route.placa, conductor: g.route.conductor, planilla: g.route.planilla,
         facturas: g.facturas.map((f) => ({ numero: f.numero, cliente: f.cliente, sucursal: f.sucursal, vendedor: f.vendedor, fecha: f.fecha || null,
-          razon_social: f.razonSocial || "", cantidad_inv: f.cantidadInv || null, valor_neto: f.valorNeto || null }))
+          razon_social: f.razonSocial || "", cantidad_inv: f.cantidadInv || null, valor_neto: f.valorNeto || null,
+          direccion: f.direccion, barrio: f.barrio, ciudad: f.ciudad, productos: f.productos }))
       }));
       const res = await adminApi.cargarRutas(pass, rutas);
       setResultado(res); setGrupos(null);
@@ -66,7 +86,8 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
       <section className="card">
         <div className="card-h"><h3>📥 Cargar archivo de rutas del día</h3>
           <button className="btn btn-xs btn-outline" onClick={descargarPlantilla}>⬇ Plantilla de ejemplo</button></div>
-        <p className="hint">Sube el reporte "RUTA - aaaa-mm-dd.xls". Se leen: Fecha planilla, Vehículo, Nombre conductor, Nro documento, Desc. sucursal despacho, Razón social cliente despacho, Cantidad inv., Valor neto, Nombre vendedor y Nro documento planilla (la cantidad y el valor neto se suman por factura).
+        <p className="hint">Sube el reporte "RUTA - aaaa-mm-dd.xls". Se leen: Fecha planilla, Vehículo, Nombre conductor, Nro documento, Desc. item (producto), Desc. sucursal despacho, Razón social cliente despacho, Direccion1, Barrio, Desc. ciudad, Cantidad inv., Valor neto, Nombre vendedor y Nro documento planilla.
+          Cada fila es un producto: la cantidad y el valor neto se suman por factura. Los productos que no estén en la pestaña Productos se agregan solos con su precio (valor neto / cantidad).
           Cada auxiliar verá su ruta automáticamente cuando su <b>nombre</b> coincida con "Nombre conductor".</p>
         <label className="dropzone">
           <input type="file" accept=".xls,.xlsx,.csv" onChange={onFile} hidden />
@@ -77,18 +98,30 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
           <div className="preview">
             <div className="card-h"><h3>Vista previa: {grupos.length} planilla(s) · {totalFact} facturas</h3></div>
             <div className="tbl-wrap"><table className="tbl">
-              <thead><tr><th>Fecha</th><th>Vehículo</th><th>Planilla</th><th>Conductor / Auxiliar</th><th>Facturas</th><th>Auxiliar</th></tr></thead>
+              <thead><tr><th>Fecha</th><th>Vehículo</th><th>Planilla</th><th>Conductor / Auxiliar</th><th>Facturas</th><th>Barrios</th><th>Unidades</th><th>Valor</th><th>Auxiliar</th></tr></thead>
               <tbody>{grupos.map((g) => {
                 const a = auxPorNombre.get(nn(g.route.conductor));
                 return (
                   <tr key={g.key}>
                     <td>{g.route.fecha}</td><td><b>{g.route.placa}</b></td><td>{g.route.planilla}</td><td>{g.route.conductor}</td>
                     <td>{g.facturas.length}</td>
+                    <td>{barriosDeRuta(g.facturas).length}</td>
+                    <td>{g.facturas.reduce((s, f) => s + f.cantidadInv, 0)}</td>
+                    <td>{money(g.facturas.reduce((s, f) => s + f.valorFactura, 0))}</td>
                     <td>{a ? <span className="bdg b-green">✔ {a.usuario}</span> : <span className="bdg b-blue">Se creará (sin PIN)</span>}</td>
                   </tr>
                 );
               })}</tbody>
             </table></div>
+            {revision && revision.error && <div className="warn">⚠ {revision.error}</div>}
+            {revision && !revision.error && !revision.nuevos.length && <p className="hint">✔ Los {revision.total} productos del archivo ya están en la pestaña Productos.</p>}
+            {revision && !revision.error && revision.nuevos.length > 0 && (
+              <>
+                <p className="hint">🏷️ {revision.total - revision.nuevos.length} de {revision.total} productos ya están en la pestaña Productos. Al publicar se agregarán estos {revision.nuevos.length}:</p>
+                <div className="tbl-wrap"><table className="tbl tbl-s"><thead><tr><th>Producto nuevo</th><th>Precio c/u</th></tr></thead>
+                  <tbody>{revision.nuevos.map((p) => <tr key={p.nombre}><td>{p.nombre}</td><td>{p.precio ? money(p.precio) : "$0 (sin costo en el archivo)"}</td></tr>)}</tbody></table></div>
+              </>
+            )}
             {sinAux.length > 0 && <p className="hint">ℹ {sinAux.length} conductor(es) no existen todavía: se crearán automáticamente como auxiliares con un usuario sugerido y <b>sin PIN</b>. Luego solo asígnales el PIN en <b>Auxiliares → Editar</b>.</p>}
             <div className="row-actions">
               <button className="btn btn-outline" onClick={() => setGrupos(null)}>Cancelar</button>
@@ -102,6 +135,8 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
             <b>✔ Archivo publicado</b>
             <span>{resultado.rutas_nuevas} ruta(s) nuevas · {resultado.rutas_actualizadas} actualizadas · {resultado.facturas_nuevas} facturas nuevas</span>
             {resultado.omitidas_cerradas.length > 0 && <span>Omitidas por estar cerradas: {resultado.omitidas_cerradas.join(", ")}</span>}
+            {(resultado.productos_creados || []).length > 0 && <span>🏷️ {resultado.productos_creados.length} producto(s) agregados al catálogo: {resultado.productos_creados.map((p) => p.nombre + " (" + p.codigo + ", " + money(p.valor_unitario) + ")").join(" · ")}</span>}
+            {(resultado.productos_con_precio || []).length > 0 && <span>💲 Se puso precio a {resultado.productos_con_precio.length} producto(s) que estaban en $0: {resultado.productos_con_precio.map((p) => p.nombre + " (" + money(p.valor_unitario) + ")").join(" · ")}</span>}
             {resultado.auxiliares_creados && resultado.auxiliares_creados.length > 0 && (
               <span className="warn">👤 {resultado.auxiliares_creados.length} auxiliar(es) creados automáticamente — falta asignarles el PIN en Auxiliares: {resultado.auxiliares_creados.map((a) => a.nombre + " (" + a.usuario + ")").join(" · ")}</span>
             )}

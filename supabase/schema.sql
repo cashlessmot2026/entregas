@@ -115,6 +115,10 @@ create table if not exists public.facturas (
 alter table public.facturas add column if not exists razon_social text;
 alter table public.facturas add column if not exists cantidad_inv numeric(14,2);
 alter table public.facturas add column if not exists valor_neto   numeric(14,2);
+-- productos de la factura: [{"codigo","nombre","cantidad","valor"}] (valor = total de la línea; codigo = el del catálogo)
+alter table public.facturas add column if not exists productos    jsonb;
+-- dinero contado en la calculadora al terminar la ruta: {"billetes":{"50000":3},"total":150000}
+alter table public.rutas    add column if not exists efectivo_contado jsonb;
 alter table public.facturas add column if not exists reenvio_at   timestamptz; -- desde cuándo está en Reenvío
 create index if not exists facturas_ruta_idx    on public.facturas (ruta_id);
 create index if not exists facturas_numero_idx  on public.facturas (numero_factura);
@@ -410,6 +414,83 @@ begin
   return true;
 end $$;
 
+-- ----- Productos del archivo de rutas -----
+-- Clave para reconocer el mismo producto aunque el archivo lo escriba distinto al catálogo:
+-- "AASA 24 TETRA 1050" = "ANTIOQUEÑO SIN AZUCAR 24° TETRA 1050 ML". Quita palabras que no distinguen
+-- (ML, X, MEDELLIN, VIDRIO...) y ordena las demás. La presentación (375, 750, PET, TETRA, DEG...) siempre cuenta.
+create or replace function public._producto_clave(p_nombre text) returns text
+language plpgsql immutable set search_path = public as $$
+declare t text := public.norm_txt(p_nombre);
+begin
+  t := ' ' || regexp_replace(t, '[^A-Z0-9]+', ' ', 'g') || ' ';
+  t := regexp_replace(t, '\mX(\d{3,4})\M', ' \1 ', 'g');
+  t := regexp_replace(t, '\m(\d{3,4})ML\M', ' \1 ', 'g');
+  t := regexp_replace(t, '\mAASA(\d*)\M', ' ANTIOQUENO SIN AZUCAR \1 ', 'g');
+  t := regexp_replace(t, '\m(AGTE|AGUARDIENTE)\M', ' ANTIOQUENO ', 'g');
+  t := regexp_replace(t, '\mSIN AZ\M', ' SIN AZUCAR ', 'g');
+  t := regexp_replace(t, '\mTETRABRICK\M', ' TETRA ', 'g');
+  t := regexp_replace(t, '\mANO\M', ' ANOS ', 'g');
+  if t ~ '\mDOS MADERAS\M' then t := regexp_replace(t, '\m(18|35|ANOS|750)\M', ' ', 'g'); end if;
+  if t ~ '\mGRAN SOLERA\M' then t := regexp_replace(t, '\m(19|ANOS)\M', ' ', 'g'); end if;
+  if t ~ '\mHERENCIA\M' then t := regexp_replace(t, '\m29\M', ' ', 'g'); end if;
+  if t ~ '\mSILVER\M' then t := regexp_replace(t, '\m1493\M', ' ', 'g'); end if;
+  t := regexp_replace(t, '\m(ML|X|DE|MEDELLIN|LIT|LITRO|VIDRIO|TRADICIONAL)\M', ' ', 'g');
+  return (select string_agg(distinct w, ' ' order by w) from regexp_split_to_table(trim(t), '\s+') w where w <> '');
+end $$;
+
+-- Código del catálogo para un nombre del archivo (null = no está): primero el nombre exacto, luego la clave
+create or replace function public._producto_de(p_nombre text) returns text
+language sql stable security definer set search_path = public, extensions as $$
+  select p.codigo from public.productos p
+  where p.nombre_norm = public.norm_txt(p_nombre) or public._producto_clave(p.nombre) = public._producto_clave(p_nombre)
+  order by (p.nombre_norm = public.norm_txt(p_nombre)) desc, (p.valor_unitario > 0) desc, p.codigo
+  limit 1
+$$;
+
+-- Vista previa: qué productos del archivo ya están en el catálogo. p_nombres: ["AASA 24 TETRA 1050", ...]
+create or replace function public.admin_revisar_productos(p_pass text, p_nombres jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform public._check_admin(p_pass);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('nombre', x.nombre, 'codigo', p.codigo, 'catalogo', p.nombre, 'valor_unitario', p.valor_unitario))
+    from (select n as nombre, public._producto_de(n) as codigo from jsonb_array_elements_text(coalesce(p_nombres, '[]'::jsonb)) n) x
+    left join public.productos p on p.codigo = x.codigo), '[]'::jsonb);
+end $$;
+
+-- Agrega al catálogo los productos del archivo que no están. Precio = valor de la línea / unidades; si el producto
+-- sale con varios precios se toma el mayor (los menores traen descuento). A los que ya están no se les cambia
+-- el precio, salvo que lo tengan en 0. Devuelve { creados, con_precio, codigos: { nombre: codigo } }.
+create or replace function public._registrar_productos(p_rutas jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare it record; v_cod text; v_creados jsonb := '[]'::jsonb; v_precio jsonb := '[]'::jsonb; v_codigos jsonb := '{}'::jsonb;
+begin
+  for it in
+    select trim(x.nombre) as nombre, coalesce(max(round(x.valor / nullif(x.cantidad, 0))), 0) as precio
+    from jsonb_array_elements(coalesce(p_rutas, '[]'::jsonb)) r
+    cross join lateral jsonb_array_elements(case when jsonb_typeof(r->'facturas') = 'array' then r->'facturas' else '[]'::jsonb end) f
+    cross join lateral jsonb_to_recordset(case when jsonb_typeof(f->'productos') = 'array' then f->'productos' else '[]'::jsonb end)
+      as x(nombre text, cantidad numeric, valor numeric)
+    where trim(coalesce(x.nombre, '')) <> ''
+    group by trim(x.nombre) order by trim(x.nombre)
+  loop
+    v_cod := public._producto_de(it.nombre);
+    if v_cod is null then
+      v_cod := public._producto_codigo_nuevo();
+      insert into public.productos (codigo, nombre, valor_unitario) values (v_cod, it.nombre, greatest(it.precio, 0));
+      v_creados := v_creados || jsonb_build_object('codigo', v_cod, 'nombre', it.nombre, 'valor_unitario', greatest(it.precio, 0));
+    elsif it.precio > 0 then
+      update public.productos set valor_unitario = it.precio, updated_at = now() where codigo = v_cod and coalesce(valor_unitario, 0) = 0;
+      if found then v_precio := v_precio || jsonb_build_object('codigo', v_cod, 'nombre', it.nombre, 'valor_unitario', it.precio); end if;
+    end if;
+    v_codigos := v_codigos || jsonb_build_object(it.nombre, v_cod);
+  end loop;
+  return jsonb_build_object('creados', v_creados, 'con_precio', v_precio, 'codigos', v_codigos);
+end $$;
+revoke all on function public._producto_clave(text)       from public, anon, authenticated;
+revoke all on function public._producto_de(text)          from public, anon, authenticated;
+revoke all on function public._registrar_productos(jsonb) from public, anon, authenticated;
+
 -- ----- Rutas -----
 -- p_rutas: [{"fecha":"2026-10-22","placa":"BHK744","conductor":"...","planilla":"1PL-00004878",
 --            "facturas":[{"numero":"FVE-1","cliente":"...","sucursal":"...","vendedor":"...","fecha":"2026-10-22"}]}]
@@ -418,8 +499,10 @@ language plpgsql security definer set search_path = public, extensions as $$
 declare
   r jsonb; v_ruta uuid; v_estado text; v_fecha date; v_nuevas int := 0; v_actual int := 0;
   v_fact int := 0; v_n int; v_omit jsonb := '[]'::jsonb; v_sin jsonb := '[]'::jsonb; v_cond text; v_creados jsonb;
+  v_prod jsonb;
 begin
   perform public._check_admin(p_pass);
+  v_prod := public._registrar_productos(p_rutas);
   for r in select * from jsonb_array_elements(coalesce(p_rutas, '[]'::jsonb)) loop
     v_fecha := nullif(r->>'fecha', '')::date;
     v_cond  := coalesce(r->>'conductor', '');
@@ -443,16 +526,27 @@ begin
     end if;
 
     insert into public.facturas (ruta_id, numero_factura, fecha, planilla, sucursal_despacho, cliente, vendedor,
-                                 razon_social, cantidad_inv, valor_neto, valor_factura)
+                                 razon_social, cantidad_inv, valor_neto, valor_factura, direccion, barrio, ciudad, productos)
     select v_ruta, x.numero, nullif(x.fecha, '')::date, coalesce(r->>'planilla', ''), x.sucursal, x.cliente, x.vendedor,
-           nullif(x.razon_social, ''), x.cantidad_inv, x.valor_neto, coalesce(x.valor_neto, 0)
+           nullif(x.razon_social, ''), x.cantidad_inv, x.valor_neto, round(coalesce(x.valor_neto, 0)),
+           nullif(x.direccion, ''), nullif(x.barrio, ''), nullif(x.ciudad, ''),
+           case when jsonb_typeof(x.productos) = 'array' and jsonb_array_length(x.productos) > 0 then (
+             select jsonb_agg(p.v || jsonb_build_object('codigo', v_prod->'codigos'->>trim(p.v->>'nombre')) order by p.n)
+             from jsonb_array_elements(x.productos) with ordinality p(v, n)) end
     from jsonb_to_recordset(r->'facturas') as x(numero text, fecha text, sucursal text, cliente text, vendedor text,
-                                                razon_social text, cantidad_inv numeric, valor_neto numeric)
+                                                razon_social text, cantidad_inv numeric, valor_neto numeric,
+                                                direccion text, barrio text, ciudad text, productos jsonb)
     where coalesce(x.numero, '') <> ''
+    -- la factura ya estaba: solo se completa lo que le falte (razón social o productos)
     on conflict (ruta_id, numero_factura) do update set
-      razon_social = excluded.razon_social, cantidad_inv = excluded.cantidad_inv, valor_neto = excluded.valor_neto,
+      direccion = coalesce(nullif(public.facturas.direccion, ''), excluded.direccion),
+      barrio = coalesce(nullif(public.facturas.barrio, ''), excluded.barrio),
+      ciudad = coalesce(nullif(public.facturas.ciudad, ''), excluded.ciudad),
+      productos = coalesce(public.facturas.productos, excluded.productos),
+      razon_social = coalesce(excluded.razon_social, public.facturas.razon_social), cantidad_inv = excluded.cantidad_inv, valor_neto = excluded.valor_neto,
       valor_factura = case when coalesce(public.facturas.valor_factura, 0) = 0 then excluded.valor_factura else public.facturas.valor_factura end
-      where public.facturas.razon_social is null and excluded.razon_social is not null;
+      where (public.facturas.razon_social is null and excluded.razon_social is not null)
+         or (public.facturas.productos is null and excluded.productos is not null);
     get diagnostics v_n = row_count;
     v_fact := v_fact + v_n;
   end loop;
@@ -465,7 +559,8 @@ begin
   from public.rutas r2 where r2.auxiliar_id is null and r2.estado <> 'cerrada' and coalesce(r2.conductor, '') <> '';
 
   return jsonb_build_object('rutas_nuevas', v_nuevas, 'rutas_actualizadas', v_actual, 'facturas_nuevas', v_fact,
-                            'omitidas_cerradas', v_omit, 'conductores_sin_auxiliar', v_sin, 'auxiliares_creados', v_creados);
+                            'omitidas_cerradas', v_omit, 'conductores_sin_auxiliar', v_sin, 'auxiliares_creados', v_creados,
+                            'productos_creados', v_prod->'creados', 'productos_con_precio', v_prod->'con_precio');
 end $$;
 
 create or replace function public.admin_eliminar_ruta(p_pass text, p_id uuid) returns boolean
@@ -612,6 +707,7 @@ begin
     select jsonb_agg(jsonb_build_object(
       'id', r.id, 'fecha', r.fecha, 'planilla', r.planilla, 'placa', r.placa,
       'conductor', r.conductor, 'estado', r.estado, 'actualizado_at', r.actualizado_at,
+      'efectivo_contado', r.efectivo_contado,
       'facturas', coalesce((
         select jsonb_agg(jsonb_build_object(
           'numero', f.numero_factura, 'fecha', f.fecha, 'planilla', f.planilla,
@@ -624,7 +720,8 @@ begin
           'observaciones', f.observaciones, 'confirmada', f.confirmada, 'obsequio', f.obsequio,
           'obsequio_detalle', f.obsequio_detalle, 'lat', f.lat, 'lng', f.lng, 'entregada_at', f.entregada_at,
           'firma_digital', f.firma_digital, 'tiene_comprobante', f.comprobante_pago is not null,
-          'razon_social', f.razon_social, 'cantidad_inv', f.cantidad_inv, 'valor_neto', f.valor_neto
+          'razon_social', f.razon_social, 'cantidad_inv', f.cantidad_inv, 'valor_neto', f.valor_neto,
+          'productos', f.productos
         ) order by f.created_at, f.numero_factura)
         from public.facturas f
         left join public.clientes_gps g on g.nombre_norm = public.norm_txt(f.cliente)
@@ -669,12 +766,13 @@ begin
   v_est := case when p_cerrar then 'cerrada' else 'en_curso' end;
 
   insert into public.rutas (id, fecha, planilla, placa, conductor, auxiliar_id, estado, cerrada_at, actualizado_at,
-                            valor_total_planilla, total_a_legalizar, total_efectivo, cuadre)
+                            valor_total_planilla, total_a_legalizar, total_efectivo, cuadre, efectivo_contado)
   values (v_ruta, nullif(v_r->>'fecha', '')::date, coalesce(v_r->>'planilla', ''), nullif(v_r->>'placa', ''),
           coalesce(nullif(v_r->>'conductor', ''), a.nombre), a.id, v_est,
           case when p_cerrar then now() end, now(),
           coalesce((p_data->>'valor_total_planilla')::numeric, 0), coalesce((p_data->>'total_a_legalizar')::numeric, 0),
-          coalesce((p_data->>'total_efectivo')::numeric, 0), p_data->'cuadre')
+          coalesce((p_data->>'total_efectivo')::numeric, 0), p_data->'cuadre',
+          case when jsonb_typeof(p_data->'efectivo_contado') = 'object' then p_data->'efectivo_contado' end)
   on conflict (id) do update set
     placa                = coalesce(nullif(v_r->>'placa', ''), public.rutas.placa),
     auxiliar_id          = coalesce(public.rutas.auxiliar_id, a.id),
@@ -684,20 +782,22 @@ begin
     valor_total_planilla = excluded.valor_total_planilla,
     total_a_legalizar    = excluded.total_a_legalizar,
     total_efectivo       = excluded.total_efectivo,
-    cuadre               = coalesce(excluded.cuadre, public.rutas.cuadre);
+    cuadre               = coalesce(excluded.cuadre, public.rutas.cuadre),
+    efectivo_contado     = coalesce(excluded.efectivo_contado, public.rutas.efectivo_contado);
 
   insert into public.facturas (
     ruta_id, numero_factura, fecha, planilla, sucursal_despacho, cliente, vendedor, direccion, barrio, ciudad, telefono,
     valor_factura, descuentos, total_descuentos, retencion, saldo_favor, valor_devuelto, forma_pago,
     mixto_transferencia, mixto_efectivo, comprobante_pago, estado_entrega, causal, valor_pagado, firma_digital,
-    observaciones, confirmada, obsequio, obsequio_detalle, lat, lng, entregada_at, razon_social, cantidad_inv, valor_neto)
+    observaciones, confirmada, obsequio, obsequio_detalle, lat, lng, entregada_at, razon_social, cantidad_inv, valor_neto, productos)
   select v_ruta, x.numero_factura, x.fecha, x.planilla, x.sucursal_despacho, x.cliente, x.vendedor, x.direccion, x.barrio, x.ciudad, x.telefono,
          coalesce(x.valor_factura, 0), coalesce(x.descuentos, '[]'::jsonb), coalesce(x.total_descuentos, 0), coalesce(x.retencion, 0),
          coalesce(x.saldo_favor, 0), coalesce(x.valor_devuelto, 0), x.forma_pago,
          coalesce(x.mixto_transferencia, 0), coalesce(x.mixto_efectivo, 0), x.comprobante_pago,
          coalesce(x.estado_entrega, 'OK'), x.causal, coalesce(x.valor_pagado, 0), x.firma_digital,
          x.observaciones, coalesce(x.confirmada, false), coalesce(x.obsequio, false), x.obsequio_detalle, x.lat, x.lng, x.entregada_at,
-         nullif(x.razon_social, ''), x.cantidad_inv, x.valor_neto
+         nullif(x.razon_social, ''), x.cantidad_inv, x.valor_neto,
+         case when jsonb_typeof(x.productos) = 'array' then x.productos end
   from jsonb_to_recordset(coalesce(p_data->'facturas', '[]'::jsonb)) as x(
     numero_factura text, fecha date, planilla text, sucursal_despacho text, cliente text, vendedor text, direccion text,
     barrio text, ciudad text, telefono text, valor_factura numeric, descuentos jsonb, total_descuentos numeric,
@@ -705,11 +805,15 @@ begin
     mixto_efectivo numeric, comprobante_pago text, estado_entrega text, causal text, valor_pagado numeric,
     firma_digital text, observaciones text, confirmada boolean, obsequio boolean, obsequio_detalle text,
     lat double precision, lng double precision, entregada_at timestamptz,
-    razon_social text, cantidad_inv numeric, valor_neto numeric)
+    razon_social text, cantidad_inv numeric, valor_neto numeric, productos jsonb)
   where coalesce(x.numero_factura, '') <> ''
   on conflict (ruta_id, numero_factura) do update set
-    cliente = excluded.cliente, vendedor = excluded.vendedor, direccion = excluded.direccion, barrio = excluded.barrio,
-    ciudad = excluded.ciudad, telefono = excluded.telefono, valor_factura = excluded.valor_factura,
+    cliente = excluded.cliente, vendedor = excluded.vendedor,
+    -- un celular que cargó la ruta antes de tener estos datos no los borra
+    direccion = coalesce(nullif(excluded.direccion, ''), public.facturas.direccion),
+    barrio = coalesce(nullif(excluded.barrio, ''), public.facturas.barrio),
+    ciudad = coalesce(nullif(excluded.ciudad, ''), public.facturas.ciudad),
+    productos = coalesce(public.facturas.productos, excluded.productos), telefono = excluded.telefono, valor_factura = excluded.valor_factura,
     descuentos = excluded.descuentos, total_descuentos = excluded.total_descuentos, retencion = excluded.retencion,
     saldo_favor = excluded.saldo_favor, valor_devuelto = excluded.valor_devuelto, forma_pago = excluded.forma_pago,
     mixto_transferencia = excluded.mixto_transferencia, mixto_efectivo = excluded.mixto_efectivo,
@@ -821,7 +925,7 @@ begin
         'id', r.id, 'fecha', r.fecha, 'planilla', r.planilla, 'placa', r.placa, 'conductor', r.conductor, 'estado', r.estado,
         'cerrada_at', r.cerrada_at, 'actualizado_at', r.actualizado_at,
         'valor_total_planilla', r.valor_total_planilla, 'total_a_legalizar', r.total_a_legalizar,
-        'total_efectivo', r.total_efectivo, 'cuadre', r.cuadre,
+        'total_efectivo', r.total_efectivo, 'cuadre', r.cuadre, 'efectivo_contado', r.efectivo_contado,
         'facturas', coalesce((
           select jsonb_agg(jsonb_build_object(
             'numero', f.numero_factura, 'cliente', f.cliente, 'vendedor', f.vendedor, 'direccion', f.direccion,
@@ -1015,7 +1119,7 @@ begin
         'id', r.id, 'fecha', r.fecha, 'planilla', r.planilla, 'placa', r.placa, 'conductor', r.conductor, 'estado', r.estado,
         'cerrada_at', r.cerrada_at, 'actualizado_at', r.actualizado_at,
         'valor_total_planilla', r.valor_total_planilla, 'total_a_legalizar', r.total_a_legalizar,
-        'total_efectivo', r.total_efectivo, 'cuadre', r.cuadre,
+        'total_efectivo', r.total_efectivo, 'cuadre', r.cuadre, 'efectivo_contado', r.efectivo_contado,
         'facturas', coalesce((
           select jsonb_agg(jsonb_build_object(
             'numero', f.numero_factura, 'cliente', f.cliente, 'estado', f.estado_entrega, 'confirmada', f.confirmada,
@@ -1309,9 +1413,9 @@ begin
 
   delete from public.facturas_quitadas where ruta_id = d.id and numero_factura = f.numero_factura;
   insert into public.facturas (ruta_id, created_at, numero_factura, fecha, planilla, sucursal_despacho, cliente, vendedor,
-    direccion, barrio, ciudad, telefono, razon_social, cantidad_inv, valor_neto, valor_factura, observaciones, obsequio, obsequio_detalle, anexada_por)
+    direccion, barrio, ciudad, telefono, razon_social, cantidad_inv, valor_neto, productos, valor_factura, observaciones, obsequio, obsequio_detalle, anexada_por)
   values (d.id, clock_timestamp(), f.numero_factura, d.fecha, d.planilla, f.sucursal_despacho, f.cliente, f.vendedor,
-    f.direccion, f.barrio, f.ciudad, f.telefono, f.razon_social, f.cantidad_inv, f.valor_neto,
+    f.direccion, f.barrio, f.ciudad, f.telefono, f.razon_social, f.cantidad_inv, f.valor_neto, f.productos,
     coalesce(nullif(f.valor_factura, 0), f.valor_neto, 0), v_nota, f.obsequio, f.obsequio_detalle, p_por)
   returning * into n;
   return n;
@@ -1347,7 +1451,7 @@ begin
     'numero', f.numero_factura, 'fecha', f.fecha, 'planilla', f.planilla, 'sucursal', f.sucursal_despacho,
     'cliente', f.cliente, 'vendedor', f.vendedor, 'direccion', f.direccion, 'barrio', f.barrio, 'ciudad', f.ciudad,
     'telefono', f.telefono, 'ref_lat', g.lat, 'ref_lng', g.lng, 'razon_social', f.razon_social,
-    'cantidad_inv', f.cantidad_inv, 'valor_neto', f.valor_neto, 'valor_factura', f.valor_factura,
+    'cantidad_inv', f.cantidad_inv, 'valor_neto', f.valor_neto, 'productos', f.productos, 'valor_factura', f.valor_factura,
     'estado_entrega', f.estado_entrega, 'confirmada', f.confirmada, 'observaciones', f.observaciones,
     'obsequio', f.obsequio, 'obsequio_detalle', f.obsequio_detalle)
   from (select 1) u left join public.clientes_gps g on g.nombre_norm = public.norm_txt(f.cliente));
@@ -1648,7 +1752,8 @@ begin
     'numero', f.numero_factura, 'fecha', r.fecha, 'planilla', r.planilla, 'placa', r.placa, 'ruta_estado', r.estado,
     'entregador', coalesce(a.nombre, r.conductor), 'cliente', f.cliente, 'razon_social', f.razon_social, 'sucursal', f.sucursal_despacho,
     'vendedor', f.vendedor, 'direccion', f.direccion, 'barrio', f.barrio, 'ciudad', f.ciudad, 'telefono', f.telefono,
-    'cantidad_inv', f.cantidad_inv, 'valor', coalesce(nullif(f.valor_factura, 0), f.valor_neto, 0), 'descuentos', f.descuentos,
+    'cantidad_inv', f.cantidad_inv, 'valor_neto', f.valor_neto, 'productos', coalesce(f.productos, '[]'::jsonb),
+    'valor', coalesce(nullif(f.valor_factura, 0), f.valor_neto, 0), 'descuentos', f.descuentos,
     'retencion', f.retencion, 'saldo_favor', f.saldo_favor, 'valor_devuelto', f.valor_devuelto, 'valor_pagado', f.valor_pagado,
     'forma_pago', f.forma_pago, 'mixto_transferencia', f.mixto_transferencia, 'mixto_efectivo', f.mixto_efectivo,
     'estado', case when f.confirmada then f.estado_entrega else 'Pendiente' end, 'confirmada', f.confirmada, 'causal', f.causal,
@@ -1681,6 +1786,7 @@ grant execute on function
   public.admin_importar_auxiliares(text, jsonb),
   public.admin_eliminar_auxiliar(text, uuid),
   public.admin_cargar_rutas(text, jsonb),
+  public.admin_revisar_productos(text, jsonb),
   public.admin_eliminar_ruta(text, uuid),
   public.admin_dataset(text, date, date),
   public.admin_get_ajustes(text),

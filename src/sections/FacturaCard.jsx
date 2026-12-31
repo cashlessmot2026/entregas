@@ -8,6 +8,7 @@ import { exportFactura } from "../lib/exporters.js";
 import CommitInput from "../components/CommitInput.jsx";
 import Autocomplete, { opcionesClientes } from "../components/Autocomplete.jsx";
 import ProductosDevueltos from "../components/ProductosDevueltos.jsx";
+import { ProductosFactura } from "../components/ProductosFactura.jsx";
 import { useClientesGps, gpsDeCliente, guardarGpsCliente } from "../lib/gpsClientes.js";
 
 // el mapa con puntero (Leaflet) se carga solo cuando se abre
@@ -57,6 +58,7 @@ function FacturaCard({ f, saldo, onOpen, facturasDelCliente, onFiltrarCliente, o
               </span>
             )}
           </div>
+          {(f.direccion || f.barrio) && <div className="fac-sub">📍 {[f.direccion, f.barrio, f.ciudad].filter(Boolean).join(" · ")}</div>}
           {orden && (orden.pos || orden.sinGps) ? (
             <div className="fac-sub fac-dist">
               {orden.sinGps
@@ -252,6 +254,8 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
         </div>
       </div>
 
+      {f.productos.length > 0 && f.estado !== "Dev Parcial" && <ProductosFactura f={f} />}
+
       {/* ---------- Datos del cliente (ocultos hasta tocar el botón) ---------- */}
       <div className="fac-datos-toggle">
         <button type="button" className="btn btn-sm btn-outline" onClick={() => setVerDatos((v) => !v)}>
@@ -321,6 +325,14 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
             <div className="field-row">
               <label>Dirección</label>
               <CommitInput value={f.direccion} onCommit={(v) => upd({ direccion: v })} placeholder="Opcional" />
+            </div>
+            <div className="field-row">
+              <label>Barrio</label>
+              <CommitInput value={f.barrio} onCommit={(v) => upd({ barrio: v })} placeholder="Opcional" />
+            </div>
+            <div className="field-row">
+              <label>Desc. ciudad</label>
+              <div className="static-val muted">{f.ciudad || "-"}</div>
             </div>
             <div className="field-row">
               <label>Teléfono</label>
@@ -471,7 +483,8 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
         </div>
       </div>
 
-      {f.estado === "Dev Parcial" && <DevParcialPanel f={f} onFaltaDato={() => setVerDatos(true)} />}
+      {f.estado === "Dev Parcial" && f.productos.length > 0 && <ProductosFactura f={f} onFaltaDato={() => setVerDatos(true)} />}
+      {f.estado === "Dev Parcial" && !f.productos.length && <DevParcialPanel f={f} onFaltaDato={() => setVerDatos(true)} />}
 
       <div className="fac-actions">
         <button className="btn btn-sm btn-outline" onClick={() => exportar("pdf")}>📄 PDF</button>

@@ -12,6 +12,15 @@ export function num(n) {
   return Number(n) || 0;
 }
 
+/* Productos de una factura (columna "Desc. item" del archivo de rutas): valor = total de la línea */
+export function normProductos(lista) {
+  return (Array.isArray(lista) ? lista : [])
+    .map((p) => ({ codigo: p.codigo || "", nombre: String(p.nombre || "").trim(), cantidad: Number(p.cantidad) || 0, valor: Number(p.valor) || 0 }))
+    .filter((p) => p.nombre);
+}
+export const precioUnidad = (p) => (p.cantidad ? p.valor / p.cantidad : 0);
+export const totalesProductos = (lista) => (lista || []).reduce((t, p) => ({ cantidad: t.cantidad + p.cantidad, valor: t.valor + p.valor }), { cantidad: 0, valor: 0 });
+
 export function escapeHtml(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[m]));
 }

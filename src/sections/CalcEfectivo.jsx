@@ -1,19 +1,19 @@
 import { useMemo } from "react";
 import { useStore } from "../store.jsx";
 import { DENOMINACIONES_EFECTIVO } from "../lib/constants.js";
-import { computeCuadre } from "../lib/calc.js";
+import { computeCuadre, totalContado as sumarBilletes } from "../lib/calc.js";
 import { money, num } from "../lib/utils.js";
 
 export default function CalcEfectivo() {
   const { state, actions } = useStore();
   const totalRuta = useMemo(() => computeCuadre(state.facturas, state.devoluciones).totalEfectivo, [state.facturas, state.devoluciones]);
-  const totalContado = DENOMINACIONES_EFECTIVO.reduce((s, d) => s + d * num(state.calcEfectivo[d]), 0);
+  const totalContado = sumarBilletes(state.calcEfectivo);
   const diff = Math.round(totalContado - totalRuta);
 
   return (
     <div className="panel">
       <h2>💵 Calculadora de monedas y billetes</h2>
-      <p className="hint">Ingresa la cantidad recaudada de cada denominación para calcular el total en efectivo y compararlo con el total de efectivo de la ruta.</p>
+      <p className="hint">Ingresa la cantidad recaudada de cada denominación para calcular el total en efectivo y compararlo con el total de efectivo de la ruta. Al tocar <b>TERMINAR RUTA</b> este conteo queda guardado con la ruta.</p>
       <table className="doc-tbl">
         <thead><tr><th>Denominación</th><th>Cantidad</th><th>Subtotal</th></tr></thead>
         <tbody>

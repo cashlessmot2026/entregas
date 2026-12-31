@@ -527,3 +527,37 @@ div.mapas-res-item{cursor:default;}
 /* punto rojo: transferencia o mixta sin comprobante de pago */
 .punto-comp { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; color: #b91c1c; }
 .punto-comp i { width: 11px; height: 11px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, .2); flex: none; }
+
+/* ---------- Productos de la factura y devolución por producto (v1.31) ---------- */
+.prod-fac{margin:0 18px 16px;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:#fff;}
+.prod-fac.parcial{border-color:#e8c46a;}
+.prod-fac-h{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 12px;background:var(--green-light);color:var(--green-dark);font-size:13px;}
+.prod-fac.parcial .prod-fac-h{background:#fff8e6;color:#8a5800;}
+.prod-fila{display:grid;grid-template-columns:minmax(0,1fr) 52px 92px;gap:8px;align-items:center;width:100%;padding:10px 12px;border:0;border-top:1px solid var(--border);background:#fff;text-align:left;font:inherit;font-size:13px;color:inherit;}
+button.prod-fila{cursor:pointer;}
+button.prod-fila:active{background:#fff8e6;}
+.prod-fila.dev{background:#fff4dc;}
+.prod-nom{min-width:0;overflow-wrap:anywhere;}
+.prod-nom small{display:block;color:var(--muted);font-size:11.5px;}
+.prod-nom small.prod-dev{color:#8a5800;font-weight:700;}
+.prod-cant{text-align:right;font-weight:800;}
+.prod-cant small{display:block;font-weight:500;font-size:10.5px;color:var(--muted);}
+.prod-val{text-align:right;font-weight:700;}
+.prod-total{background:#f3f6ff;font-weight:800;}
+.prod-nota{padding:8px 12px;font-size:12px;border-top:1px solid var(--border);}
+.prod-nota.ok{color:#137a3b;}
+.prod-nota.warn{color:#8a5800;background:#fff8e6;}
+.dev-ref{display:flex;flex-direction:column;gap:3px;padding:10px 12px;border-radius:10px;background:#f3f6ff;font-size:13px;}
+.dev-ref > b{font-size:15px;}
+.dev-lbl{display:block;margin:12px 0 4px;font-size:12.5px;font-weight:700;}
+.dev-cant{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+.dev-cant .inp{flex:1 1 80px;min-width:70px;text-align:center;}
+.dev-cant .btn:not(.btn-sm){min-width:46px;font-size:20px;font-weight:800;}
+.dev-valor{display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:15px;}
+.dev-valor b{font-size:19px;}
+.barrio-inicio{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;}
+.barrio-inicio label{font-size:13px;font-weight:700;}
+.barrio-inicio .inp{flex:1 1 220px;}
+.barrio-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:16px 0 8px;padding:9px 12px;border-radius:10px;background:#e8efff;color:#13358f;}
+.barrio-h small{display:block;font-size:11.5px;color:var(--muted);}
+.barrio-h.hecho{background:#e6f6ec;color:#137a3b;}

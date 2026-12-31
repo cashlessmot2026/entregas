@@ -262,3 +262,4 @@ button.bdg{cursor:pointer;}
 .rv-hist.quitada::before{background:#94a3b8;}
 .rv-hist small{display:block;color:#68749a;margin-top:2px;}
 .rv-mucho{color:#dc2626;font-weight:800;}
+.dt-ancho{grid-column:1/-1;}

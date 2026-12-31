@@ -1,5 +1,5 @@
 /* Exportar a JPG / PDF (html2canvas + jsPDF, tamaño carta). Se cargan solo cuando se usan. */
-import { escapeHtml, money } from "./utils.js";
+import { escapeHtml, money, precioUnidad } from "./utils.js";
 import { facturaValor, facturaTotalDescuentos, facturaDevParcialValor, facturaSaldoAPagar } from "./calc.js";
 import { FORMA_MIXTA } from "./constants.js";
 import { entregarArchivo, entregarPdf } from "./descarga.js";
@@ -29,7 +29,15 @@ export async function exportNodeAsPdf(node, filename) {
 const row = (label, value) =>
   `<tr><td style="padding:4px 6px;border:1px solid #ddd;color:#555;">${label}</td><td style="padding:4px 6px;border:1px solid #ddd;text-align:right;">${value}</td></tr>`;
 
-/* Comprobante de entrega de una factura (sin productos) */
+function tablaProductos(productos) {
+  if (!productos || !productos.length) return "";
+  const td = (v, der) => `<td style="padding:3px 6px;border:1px solid #ddd;${der ? "text-align:right;" : ""}">${v}</td>`;
+  return `<table style="width:100%;border-collapse:collapse;margin-top:12px;font-size:11.5px;">
+    <tr style="background:#eef6f1;font-weight:bold;">${td("Producto")}${td("Cant.", 1)}${td("Valor c/u", 1)}${td("Valor", 1)}</tr>
+    ${productos.map((p) => `<tr>${td(escapeHtml(p.nombre))}${td(p.cantidad, 1)}${td(money(precioUnidad(p)), 1)}${td(money(p.valor), 1)}</tr>`).join("")}</table>`;
+}
+
+/* Comprobante de entrega de una factura (con sus productos, si el archivo de rutas los trae) */
 export function buildFacturaPrintNode(f, route, devoluciones) {
   const total = facturaValor(f);
   const saldo = facturaSaldoAPagar(f, devoluciones);
@@ -52,6 +60,7 @@ export function buildFacturaPrintNode(f, route, devoluciones) {
       <b>Conductor:</b> ${escapeHtml(route.conductor || "-")} &nbsp;|&nbsp; <b>Auxiliar:</b> ${escapeHtml(route.auxiliar || "-")}<br>
       <b>Forma de pago:</b> ${escapeHtml(f.formaPago || "-")} &nbsp;|&nbsp; <b>Estado:</b> ${escapeHtml(f.estado)}${f.causal ? " (" + escapeHtml(f.causal) + ")" : ""}
     </div>
+    ${tablaProductos(f.productos)}
     <table style="width:100%;border-collapse:collapse;margin-top:12px;font-size:12.5px;">
       ${row("Valor factura", money(total))}
       ${(f.descuentos || []).map((d) => row("Descuento — " + escapeHtml(d.concepto), "-" + money(d.valor))).join("")}
