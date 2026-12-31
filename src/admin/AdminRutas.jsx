@@ -79,6 +79,9 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
   }, [data, q]);
 
   const totalFact = grupos ? grupos.reduce((s, g) => s + g.facturas.length, 0) : 0;
+  const columnas = (grupos && grupos.columnas) || [];
+  const faltan = columnas.filter((c) => !c.titulo);
+  const bloqueado = faltan.some((c) => c.obligatoria);
   const sinAux = grupos ? grupos.filter((g) => !auxPorNombre.has(nn(g.route.conductor))) : [];
 
   return (
@@ -87,7 +90,7 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
         <div className="card-h"><h3>📥 Cargar archivo de rutas del día</h3>
           <button className="btn btn-xs btn-outline" onClick={descargarPlantilla}>⬇ Plantilla de ejemplo</button></div>
         <p className="hint">Sube el reporte "RUTA - aaaa-mm-dd.xls". Se leen: Fecha planilla, Vehículo, Nombre conductor, Nro documento, Desc. item (producto), Desc. sucursal despacho, Razón social cliente despacho, Direccion1, Barrio, Desc. ciudad, Cantidad inv., Valor neto, Nombre vendedor y Nro documento planilla.
-          Cada fila es un producto: la cantidad y el valor neto se suman por factura. Los productos que no estén en la pestaña Productos se agregan solos con su precio (valor neto / cantidad).
+          {" "}<b>El orden de las columnas no importa</b>: se reconocen por su título. Cada fila es un producto: la cantidad y el valor neto se suman por factura. Los productos que no estén en la pestaña Productos se agregan solos con su precio (valor neto / cantidad).
           Cada auxiliar verá su ruta automáticamente cuando su <b>nombre</b> coincida con "Nombre conductor".</p>
         <label className="dropzone">
           <input type="file" accept=".xls,.xlsx,.csv" onChange={onFile} hidden />
@@ -97,6 +100,12 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
         {grupos && (
           <div className="preview">
             <div className="card-h"><h3>Vista previa: {grupos.length} planilla(s) · {totalFact} facturas</h3></div>
+            {!faltan.length
+              ? <p className="hint">✔ Se encontraron las {columnas.length} columnas de la plantilla.</p>
+              : <div className="warn">⚠ El archivo no trae {faltan.length === 1 ? "la columna" : "las columnas"}: <b>{faltan.map((c) => c.nombre).join(", ")}</b>. {bloqueado ? "Sin " + faltan.filter((c) => c.obligatoria).map((c) => c.nombre).join(", ") + " no se puede publicar." : "Si publicas así, esos datos quedan vacíos en las facturas."}</div>}
+            <details className="hint"><summary>Ver qué columna del archivo se usó para cada dato</summary>
+              {columnas.map((c) => <div key={c.nombre}>{c.titulo ? "✔" : "✖"} {c.nombre}{c.titulo ? (c.titulo !== c.nombre ? " ← " + c.titulo : "") : ": no está en el archivo"}</div>)}
+            </details>
             <div className="tbl-wrap"><table className="tbl">
               <thead><tr><th>Fecha</th><th>Vehículo</th><th>Planilla</th><th>Conductor / Auxiliar</th><th>Facturas</th><th>Barrios</th><th>Unidades</th><th>Valor</th><th>Auxiliar</th></tr></thead>
               <tbody>{grupos.map((g) => {
@@ -125,7 +134,7 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
             {sinAux.length > 0 && <p className="hint">ℹ {sinAux.length} conductor(es) no existen todavía: se crearán automáticamente como auxiliares con un usuario sugerido y <b>sin PIN</b>. Luego solo asígnales el PIN en <b>Auxiliares → Editar</b>.</p>}
             <div className="row-actions">
               <button className="btn btn-outline" onClick={() => setGrupos(null)}>Cancelar</button>
-              <button className="btn btn-primary" disabled={subiendo} onClick={publicar}>{subiendo ? "Publicando..." : "🚀 Publicar rutas a los auxiliares"}</button>
+              <button className="btn btn-primary" disabled={subiendo || bloqueado} onClick={publicar}>{subiendo ? "Publicando..." : "🚀 Publicar rutas a los auxiliares"}</button>
             </div>
           </div>
         )}

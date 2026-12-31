@@ -27,6 +27,14 @@ const HEADER_CANDIDATES = {
   planilla: ["nrodocumentoplanilla", "numerodocumentoplanilla", "documentoplanilla", "numeroplanilla", "nroplanilla", "noplanilla", "planilla", "numplanilla"]
 };
 
+/* Título de cada campo en la plantilla, en el orden de PLANTILLA_COLUMNAS (para decirle al admin qué se encontró y qué falta) */
+const CAMPOS = ["fecha", "vehiculo", "conductor", "documento", "item", "sucursal", "razon", "direccion", "barrio", "ciudad", "cantidad", "valorNeto", "vendedor", "planilla"];
+/* Campos que también se aceptan si el título solo contiene el nombre (ej. "Direccion1 cliente").
+   Fecha, documento, cantidad y planilla no: hay varias columnas parecidas y se podría tomar la que no es */
+const FLEXIBLES = ["item", "sucursal", "razon", "direccion", "barrio", "ciudad", "valorNeto", "vendedor", "conductor", "vehiculo"];
+/* Sin estos no se puede armar ni asignar la ruta */
+const OBLIGATORIOS = ["conductor", "planilla", "valorNeto"];
+
 /* Algunos reportes traen títulos arriba: se busca la fila que tenga los encabezados */
 function findHeaderRow(matrix) {
   const all = new Set(Object.values(HEADER_CANDIDATES).flat());
@@ -46,11 +54,20 @@ function resolveColumns(headerRow) {
     const found = cands.map((c) => norm.indexOf(c)).find((i) => i >= 0);
     cols[field] = found === undefined ? -1 : found;
   });
+  // lo que falte se busca por parecido, solo entre las columnas que nadie ha tomado
+  const usadas = new Set(Object.values(cols));
+  FLEXIBLES.filter((field) => cols[field] < 0).forEach((field) => {
+    const cands = HEADER_CANDIDATES[field].filter((c) => c.length > 4);
+    const i = norm.findIndex((h, n) => !usadas.has(n) && !/^(cod|nro|num|id)/.test(h) && cands.some((c) => h.includes(c)));
+    if (i >= 0) { cols[field] = i; usadas.add(i); }
+  });
   return cols;
 }
 
 function formatFecha(v) {
   if (v instanceof Date && !isNaN(v)) {
+    // algunos archivos traen la medianoche unos minutos corrida (23:56 del día anterior): se ajusta para no cambiar de día
+    v = new Date(v.getTime() + 5 * 60000);
     return v.getFullYear() + "-" + String(v.getMonth() + 1).padStart(2, "0") + "-" + String(v.getDate()).padStart(2, "0");
   }
   const s = String(v || "").trim();
@@ -74,9 +91,10 @@ function sumarProducto(productos, nombre, cantidad, valor) {
 export async function parsePlanillaExcel(file) {
   const XLSX = await loadXlsx();
   const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
-  const ws = wb.Sheets[wb.SheetNames[0]];
-  const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true });
-  if (!matrix.length) throw new Error("El archivo está vacío");
+  // los datos pueden venir en cualquier hoja: se usa la primera que tenga los encabezados
+  const hojas = wb.SheetNames.map((n) => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "", raw: true })).filter((m) => m.length);
+  if (!hojas.length) throw new Error("El archivo está vacío");
+  const matrix = hojas.find((m) => findHeaderRow(m) >= 0) || hojas[0];
 
   const hIdx = findHeaderRow(matrix);
   if (hIdx < 0) throw new Error("No se encontraron los encabezados de la plantilla (" + PLANTILLA_COLUMNAS.join(", ") + ")");
@@ -161,7 +179,10 @@ export async function parsePlanillaExcel(file) {
 
   if (!grupos.size) throw new Error("No se encontró ninguna factura en la columna Nro documento");
   // [{ key, route:{fecha,placa,conductor,planilla}, facturas:[...] }] — una entrada por planilla
-  return Array.from(grupos.values());
+  const salida = Array.from(grupos.values());
+  // qué columna del archivo se usó para cada dato (el orden en el archivo no importa)
+  salida.columnas = CAMPOS.map((campo, i) => ({ nombre: PLANTILLA_COLUMNAS[i], titulo: cols[campo] >= 0 ? texto(matrix[hIdx][cols[campo]]) : "", obligatoria: OBLIGATORIOS.includes(campo) }));
+  return salida;
 }
 
 export const PLANTILLA_EJEMPLO = [
