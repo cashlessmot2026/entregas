@@ -134,7 +134,9 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
           <div className="result">
             <b>✔ Archivo publicado</b>
             <span>{resultado.rutas_nuevas} ruta(s) nuevas · {resultado.rutas_actualizadas} actualizadas · {resultado.facturas_nuevas} facturas nuevas</span>
-            {resultado.omitidas_cerradas.length > 0 && <span>Omitidas por estar cerradas: {resultado.omitidas_cerradas.join(", ")}</span>}
+            {resultado.omitidas_cerradas.length > 0 && <span>Rutas ya terminadas (no se cambian sus valores): {resultado.omitidas_cerradas.join(", ")}{resultado.completadas_cerradas ? " · se agregaron los productos a " + resultado.completadas_cerradas + " factura(s)" : ""}</span>}
+            {resultado.productos_creados === undefined && <span className="warn">⚠ Las facturas quedaron SIN productos: falta ejecutar supabase/schema.sql en Supabase. Ejecútalo y vuelve a subir este archivo.</span>}
+            {resultado.omitidas_cerradas.length > 0 && resultado.productos_creados !== undefined && resultado.completadas_cerradas === undefined && <span className="warn">⚠ Las rutas terminadas no recibieron los productos: ejecuta el supabase/schema.sql nuevo y vuelve a subir este archivo.</span>}
             {(resultado.productos_creados || []).length > 0 && <span>🏷️ {resultado.productos_creados.length} producto(s) agregados al catálogo: {resultado.productos_creados.map((p) => p.nombre + " (" + p.codigo + ", " + money(p.valor_unitario) + ")").join(" · ")}</span>}
             {(resultado.productos_con_precio || []).length > 0 && <span>💲 Se puso precio a {resultado.productos_con_precio.length} producto(s) que estaban en $0: {resultado.productos_con_precio.map((p) => p.nombre + " (" + money(p.valor_unitario) + ")").join(" · ")}</span>}
             {resultado.auxiliares_creados && resultado.auxiliares_creados.length > 0 && (

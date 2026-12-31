@@ -487,6 +487,13 @@ begin
   end loop;
   return jsonb_build_object('creados', v_creados, 'con_precio', v_precio, 'codigos', v_codigos);
 end $$;
+-- Pone a cada producto de la factura el código del catálogo. null si la factura no trae productos
+create or replace function public._con_codigos(p_productos jsonb, p_codigos jsonb) returns jsonb
+language sql immutable set search_path = public as $$
+  select jsonb_agg(p.v || jsonb_build_object('codigo', p_codigos->>trim(p.v->>'nombre')) order by p.n)
+  from jsonb_array_elements(case when jsonb_typeof(p_productos) = 'array' then p_productos else '[]'::jsonb end) with ordinality p(v, n)
+$$;
+revoke all on function public._con_codigos(jsonb, jsonb)  from public, anon, authenticated;
 revoke all on function public._producto_clave(text)       from public, anon, authenticated;
 revoke all on function public._producto_de(text)          from public, anon, authenticated;
 revoke all on function public._registrar_productos(jsonb) from public, anon, authenticated;
@@ -499,7 +506,7 @@ language plpgsql security definer set search_path = public, extensions as $$
 declare
   r jsonb; v_ruta uuid; v_estado text; v_fecha date; v_nuevas int := 0; v_actual int := 0;
   v_fact int := 0; v_n int; v_omit jsonb := '[]'::jsonb; v_sin jsonb := '[]'::jsonb; v_cond text; v_creados jsonb;
-  v_prod jsonb;
+  v_prod jsonb; v_comp int := 0;
 begin
   perform public._check_admin(p_pass);
   v_prod := public._registrar_productos(p_rutas);
@@ -512,6 +519,17 @@ begin
         and coalesce(placa, '') = coalesce(r->>'placa', '')
       limit 1;
     if v_ruta is not null and v_estado = 'cerrada' then
+      -- ruta terminada: no se tocan valores, estados ni el cuadre; solo se completan los productos y la dirección que falten
+      update public.facturas f set
+        productos = public._con_codigos(x.productos, v_prod->'codigos'),
+        direccion = coalesce(nullif(f.direccion, ''), nullif(x.direccion, '')),
+        barrio = coalesce(nullif(f.barrio, ''), nullif(x.barrio, '')),
+        ciudad = coalesce(nullif(f.ciudad, ''), nullif(x.ciudad, ''))
+      from jsonb_to_recordset(r->'facturas') as x(numero text, direccion text, barrio text, ciudad text, productos jsonb)
+      where f.ruta_id = v_ruta and f.numero_factura = x.numero and f.productos is null
+        and public._con_codigos(x.productos, v_prod->'codigos') is not null;
+      get diagnostics v_n = row_count;
+      v_comp := v_comp + v_n;
       v_omit := v_omit || to_jsonb(coalesce(nullif(r->>'planilla', ''), r->>'placa'));
       continue;
     end if;
@@ -530,9 +548,7 @@ begin
     select v_ruta, x.numero, nullif(x.fecha, '')::date, coalesce(r->>'planilla', ''), x.sucursal, x.cliente, x.vendedor,
            nullif(x.razon_social, ''), x.cantidad_inv, x.valor_neto, round(coalesce(x.valor_neto, 0)),
            nullif(x.direccion, ''), nullif(x.barrio, ''), nullif(x.ciudad, ''),
-           case when jsonb_typeof(x.productos) = 'array' and jsonb_array_length(x.productos) > 0 then (
-             select jsonb_agg(p.v || jsonb_build_object('codigo', v_prod->'codigos'->>trim(p.v->>'nombre')) order by p.n)
-             from jsonb_array_elements(x.productos) with ordinality p(v, n)) end
+           public._con_codigos(x.productos, v_prod->'codigos')
     from jsonb_to_recordset(r->'facturas') as x(numero text, fecha text, sucursal text, cliente text, vendedor text,
                                                 razon_social text, cantidad_inv numeric, valor_neto numeric,
                                                 direccion text, barrio text, ciudad text, productos jsonb)
@@ -560,6 +576,7 @@ begin
 
   return jsonb_build_object('rutas_nuevas', v_nuevas, 'rutas_actualizadas', v_actual, 'facturas_nuevas', v_fact,
                             'omitidas_cerradas', v_omit, 'conductores_sin_auxiliar', v_sin, 'auxiliares_creados', v_creados,
+                            'completadas_cerradas', v_comp,
                             'productos_creados', v_prod->'creados', 'productos_con_precio', v_prod->'con_precio');
 end $$;
 

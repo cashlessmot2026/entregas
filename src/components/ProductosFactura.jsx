@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useStore, useToast } from "../store.jsx";
 import { money, num, precioUnidad, totalesProductos } from "../lib/utils.js";
 import { facturaValor } from "../lib/calc.js";
@@ -14,6 +14,10 @@ export function ProductosFactura({ f, onFaltaDato }) {
   const [sel, setSel] = useState(null);
   const productos = f.productos || [];
   const parcial = f.estado === "Dev Parcial";
+  const caja = useRef(null);
+  // al pasar a Dev Parcial se lleva la pantalla a la lista donde se eligen los productos
+  const llevar = parcial && !state.devoluciones.some((d) => d.facturaId === f.id && d.tipo === "parcial");
+  useEffect(() => { if (llevar) caja.current?.scrollIntoView({ block: "center" }); }, []); // solo al aparecer
   const devs = parcial ? state.devoluciones.filter((d) => d.facturaId === f.id && d.tipo === "parcial") : [];
   const otras = devs.filter((d) => !productos.some((p) => p.nombre === d.descripcion)); // registradas antes de tener la lista de productos
   const t = totalesProductos(productos);
@@ -21,7 +25,7 @@ export function ProductosFactura({ f, onFaltaDato }) {
   const totalDev = devs.reduce((s, d) => s + num(d.valor), 0);
 
   return (
-    <div className={"prod-fac" + (parcial ? " parcial" : "")}>
+    <div ref={caja} className={"prod-fac" + (parcial ? " parcial" : "")}>
       <div className="prod-fac-h">
         <b>{parcial ? "↩️ Toca el producto que vas a devolver" : "📦 Productos de la factura"}</b>
         <span>{productos.length} producto(s) · {t.cantidad} unidades</span>
@@ -56,6 +60,9 @@ export function ProductosFactura({ f, onFaltaDato }) {
       {Math.abs(dif) <= 1
         ? <div className="prod-nota ok">✔ El total de los productos coincide con el valor de la factura</div>
         : <div className="prod-nota warn">⚠ Los productos suman {money(t.valor)} y la factura tiene {money(facturaValor(f))}</div>}
+      {f.estado === "OK" && !f.confirmada && (
+        <div className="prod-nota"><button type="button" className="btn btn-sm btn-outline" onClick={() => actions.updateFactura(f.id, { estado: "Dev Parcial" })}>↩️ Devolver productos</button></div>
+      )}
       {sel && <DevolverProducto f={f} p={sel} dev={devDe(devs, sel)} otrasDev={totalDev - num(devDe(devs, sel)?.valor)} onFaltaDato={onFaltaDato} onClose={() => setSel(null)} />}
     </div>
   );

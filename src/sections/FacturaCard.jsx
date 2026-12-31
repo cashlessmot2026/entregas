@@ -256,6 +256,8 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
 
       {f.productos.length > 0 && f.estado !== "Dev Parcial" && <ProductosFactura f={f} />}
 
+      {!f.productos.length && <div className="prod-fac"><div className="prod-nota warn">📦 Esta factura no tiene la lista de productos. El administrador debe volver a subir el archivo de rutas con la columna «Desc. item»; luego toca «Buscar mi ruta» en Inicio.</div></div>}
+
       {/* ---------- Datos del cliente (ocultos hasta tocar el botón) ---------- */}
       <div className="fac-datos-toggle">
         <button type="button" className="btn btn-sm btn-outline" onClick={() => setVerDatos((v) => !v)}>

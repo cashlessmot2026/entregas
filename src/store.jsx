@@ -125,7 +125,7 @@ function createActions(set, get) {
     return { facturas, changed };
   };
 
-  return {
+  const actions = {
     /* ---------- sesión del auxiliar ---------- */
     login({ nombre, usuario, pin }) {
       const n = nombre.trim().toUpperCase();
@@ -260,20 +260,6 @@ function createActions(set, get) {
       // facturas que el celular ya tenía y a las que el admin les cargó después la razón social, cantidad y valor neto
       const porNumero = new Map((r.facturas || []).map((rf) => [String(rf.numero), rf]));
       const faltan = get().facturas.some((f) => !f.razonSocial && porNumero.get(String(f.numero))?.razon_social);
-      // lo mismo con los productos, la dirección, el barrio y la ciudad
-      const sinProductos = (f) => !f.productos.length && normProductos(porNumero.get(String(f.numero))?.productos).length > 0;
-      if (get().facturas.some(sinProductos)) {
-        set((s) => ({
-          ...s,
-          facturas: s.facturas.map((f) => {
-            if (!sinProductos(f)) return f;
-            const rf = porNumero.get(String(f.numero));
-            return { ...f, productos: normProductos(rf.productos), cantidadInv: num(rf.cantidad_inv) || f.cantidadInv, valorNeto: num(rf.valor_neto) || f.valorNeto,
-              valorFactura: num(f.valorFactura) ? f.valorFactura : num(rf.valor_factura),
-              direccion: f.direccion || rf.direccion || "", barrio: f.barrio || rf.barrio || "", ciudad: f.ciudad || rf.ciudad || "" };
-          })
-        }));
-      }
       if (faltan) {
         set((s) => ({
           ...s,
@@ -293,12 +279,33 @@ function createActions(set, get) {
           })
         }));
       }
+      actions.completarProductos(r);
       if (!nuevas.length) return 0;
       set((s) => ({
         ...s,
         facturas: [...s.facturas, ...nuevas.map((rf) => facturaDeServidor(rf, r))]
       }));
       return nuevas.length;
+    },
+    /* Facturas que este equipo ya tenía y a las que el admin les cargó después los productos, la dirección, el barrio
+       y la ciudad. También en rutas terminadas. Devuelve cuántas se completaron. */
+    completarProductos(r) {
+      const porNumero = new Map((r.facturas || []).map((rf) => [String(rf.numero), rf]));
+      const sinProductos = (f) => !f.productos.length && normProductos(porNumero.get(String(f.numero))?.productos).length > 0;
+      const n = get().facturas.filter(sinProductos).length;
+      if (n) {
+        set((s) => ({
+          ...s,
+          facturas: s.facturas.map((f) => {
+            if (!sinProductos(f)) return f;
+            const rf = porNumero.get(String(f.numero));
+            return { ...f, productos: normProductos(rf.productos), cantidadInv: num(rf.cantidad_inv) || f.cantidadInv, valorNeto: num(rf.valor_neto) || f.valorNeto,
+              valorFactura: num(f.valorFactura) ? f.valorFactura : num(rf.valor_factura),
+              direccion: f.direccion || rf.direccion || "", barrio: f.barrio || rf.barrio || "", ciudad: f.ciudad || rf.ciudad || "" };
+          })
+        }));
+      }
+      return n;
     },
     /* Facturas que el administrador quitó de esta ruta. Si aquí ya se entregó una (sin internet), se conserva:
        el servidor también acepta esa entrega. */
@@ -522,6 +529,7 @@ function createActions(set, get) {
       set((s) => ({ ...s, calcEfectivo: Object.fromEntries(DENOMINACIONES_EFECTIVO.map((d) => [d, 0])) }));
     }
   };
+  return actions;
 }
 
 export function StoreProvider({ children }) {

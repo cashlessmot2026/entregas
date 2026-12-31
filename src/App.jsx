@@ -160,6 +160,8 @@ export default function App() {
         if ((await getPending()).length) return;
         const quitadas = actions.quitarFacturas(local.quitadas);
         if (quitadas) toast(quitadas + " factura(s) retiradas de tu ruta por el administrador", "info");
+        // productos y dirección que el admin cargó después (también si la ruta ya está terminada); vienen del servidor: no se re-suben
+        if (actions.completarProductos(local)) skipPush.current = true;
         // 2) hay cambios sin subir en este equipo (o es el estado de una versión anterior, que no lo marcaba):
         //    manda lo de aquí, pero antes se recupera lo que otro equipo haya confirmado para no borrarlo.
         //    Una ruta recién cargada y sin tocar (dirty = false) NO se sube: su copia puede estar vieja.
