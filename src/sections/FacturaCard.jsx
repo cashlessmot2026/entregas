@@ -86,6 +86,9 @@ export function fmtDist(m) {
   return m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(1).replace(".", ",") + " km";
 }
 
+/* Al pasar a Dev Parcial, lleva la pantalla a donde se eligen los productos */
+const llevarAqui = (el) => el?.scrollIntoView({ block: "center" });
+
 /* Ventana emergente con el detalle de una factura. Se cierra con la flecha, la ✕
    o el botón Atrás del celular. */
 export function FacturaPopup({ f, saldo, onClose, onFiltrarCliente }) {
@@ -105,6 +108,7 @@ export function FacturaPopup({ f, saldo, onClose, onFiltrarCliente }) {
           <div className="fac-pop-title">
             <div>Factura #{f.numero} <EstadoBadge estado={f.estado} />{f.confirmada && <span className="badge badge-ok">Entregada</span>}{sinComprobante(f) && <PuntoComprobante />}</div>
             <small>{f.cliente || "Sin nombre de cliente"} · {money(saldo)}</small>
+            {(f.direccion || f.barrio) && <small className="dir">📍 {[f.direccion, f.barrio, f.ciudad].filter(Boolean).join(" · ")}</small>}
           </div>
           <button type="button" className="fac-pop-btn" onClick={cerrar} aria-label="Cerrar">✕</button>
         </div>
@@ -209,18 +213,11 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
 
   return (
     <div className="fac-collapsible">
-      {/* ---------- Datos del archivo de rutas (siempre visibles, lo primero que se ve) ---------- */}
-      <div className="fac-datos">
-        {[["Cliente", f.cliente], ["Razón social", f.razonSocial], ["Dirección", f.direccion], ["Barrio", f.barrio], ["Ciudad", f.ciudad], ["Vendedor", f.vendedor],
-          ["Vehículo", route.placa], ["Conductor", route.conductor || route.auxiliar], ["Fecha", f.fecha || route.fecha], ["Planilla", f.planilla || route.planilla],
-          ["Total unidades", f.cantidadInv], ["Valor factura", valor ? money(valor) : ""]].map(([k, v]) => (
-          <div key={k}><span>{k}</span><b>{v || "—"}</b></div>
-        ))}
-      </div>
-
       {f.productos.length > 0 && f.estado !== "Dev Parcial" && <ProductosFactura f={f} />}
 
-      {!f.productos.length && <div className="prod-fac"><div className="prod-nota warn">📦 La planilla {f.planilla || state.route.planilla || "de esta ruta"} se subió sin productos. Si tienes otra planilla, ábrela en Inicio → «Otras rutas disponibles». Para ver los productos de esta, el administrador debe subir el archivo de esta planilla con la columna «Desc. item».</div></div>}
+      {!f.productos.length && <div className="prod-fac"><div className="prod-nota warn">📦 La planilla {f.planilla || state.route.planilla || "de esta ruta"} se subió sin productos. Si tienes otra planilla, ábrela en Inicio → «Otras rutas disponibles». Para ver los productos de esta, el administrador debe subir el archivo de esta planilla con la columna «Desc. item».</div>
+        {f.estado === "OK" && !f.confirmada && <div className="prod-nota"><button type="button" className="btn btn-sm btn-outline" onClick={() => upd({ estado: "Dev Parcial" })}>↩️ Devolver productos</button></div>}
+      </div>}
 
       {/* ---------- Ubicación (siempre visible) ---------- */}
       <div className="fac-body fac-body-1">
@@ -271,7 +268,7 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
       {/* ---------- Datos del cliente (ocultos hasta tocar el botón) ---------- */}
       <div className="fac-datos-toggle">
         <button type="button" className="btn btn-sm btn-outline" onClick={() => setVerDatos((v) => !v)}>
-          {verDatos ? "▾ Ocultar datos del cliente" : "✏️ Corregir datos del cliente (nombre, vendedor, dirección, teléfono...)"}
+          {verDatos ? "▾ Ocultar datos del cliente" : "▸ Ver datos del cliente (nombre, vendedor, dirección, barrio, teléfono...)"}
         </button>
       </div>
       {verDatos && (
@@ -496,7 +493,7 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
       </div>
 
       {f.estado === "Dev Parcial" && f.productos.length > 0 && <ProductosFactura f={f} onFaltaDato={() => setVerDatos(true)} />}
-      {f.estado === "Dev Parcial" && !f.productos.length && <DevParcialPanel f={f} onFaltaDato={() => setVerDatos(true)} />}
+      {f.estado === "Dev Parcial" && !f.productos.length && <div ref={llevarAqui}><DevParcialPanel f={f} onFaltaDato={() => setVerDatos(true)} /></div>}
 
       <div className="fac-actions">
         <button className="btn btn-sm btn-outline" onClick={() => exportar("pdf")}>📄 PDF</button>

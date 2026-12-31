@@ -404,6 +404,7 @@ label{font-size:12px;font-weight:600;color:var(--muted);display:block;margin-bot
 .fac-pop-title{flex:1;min-width:0;font-weight:800;color:var(--green-dark);font-size:15px;}
 .fac-pop-title > div{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
 .fac-pop-title small{display:block;font-weight:500;color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.fac-pop-title small.dir{white-space:normal;}
 .fac-pop-btn{flex:none;width:42px;height:42px;border-radius:14px;border:1px solid #cdd8f5;background:#fff;color:#13358f;font-size:20px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;font-family:inherit;}
 .fac-pop-btn:active{background:#e8efff;}
 .fac-pop-body{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding-bottom:env(safe-area-inset-bottom);}
@@ -531,12 +532,7 @@ div.mapas-res-item{cursor:default;}
 .punto-comp i { width: 11px; height: 11px; border-radius: 50%; background: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, .2); flex: none; }
 
 /* ---------- Productos de la factura y devolución por producto (v1.31) ---------- */
-.fac-datos{margin:16px 18px;border:1px solid var(--border);border-radius:12px;background:#fff;padding:4px 12px;}
-.fac-datos div{display:flex;justify-content:space-between;gap:12px;padding:7px 0;font-size:13px;border-top:1px solid var(--border);}
-.fac-datos div:first-child{border-top:0;}
-.fac-datos span{color:var(--muted);flex:none;}
-.fac-datos b{text-align:right;overflow-wrap:anywhere;}
-.prod-fac{margin:0 18px 16px;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:#fff;}
+.prod-fac{margin:16px 18px;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:#fff;}
 .prod-fac.parcial{border-color:#e8c46a;}
 .prod-fac-h{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 12px;background:var(--green-light);color:var(--green-dark);font-size:13px;}
 .prod-fac.parcial .prod-fac-h{background:#fff8e6;color:#8a5800;}
