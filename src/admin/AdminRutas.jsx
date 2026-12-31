@@ -9,6 +9,18 @@ import { Progress } from "./charts.jsx";
 const ESTADO = { asignada: ["Asignada", "b-blue"], en_curso: ["En curso", "b-orange"], cerrada: ["Cerrada", "b-green"] };
 const nn = (s) => normText(s).replace(/\s+/g, " ");
 
+/* Una planilla ya cargada se reconoce por su número y vehículo aunque el archivo traiga otra fecha (hasta 15 días):
+   se actualiza la que ya está en lugar de crear otra igual. Si está repetida, se completan todas. */
+const DIA = 86400000;
+export function rutasExistentes(rutas, existentes) {
+  return rutas.flatMap((r) => {
+    if (!r.planilla) return [r];
+    const iguales = existentes.filter((x) => x.planilla === r.planilla && (x.placa || "") === (r.placa || "") && x.fecha &&
+      (!r.fecha || Math.abs(new Date(x.fecha) - new Date(r.fecha)) <= 15 * DIA));
+    return iguales.length ? iguales.map((x) => ({ ...r, fecha: x.fecha })) : [r];
+  });
+}
+
 export default function AdminRutas({ pass, data, cargar, toast }) {
   const [auxs, setAuxs] = useState([]);
   const [grupos, setGrupos] = useState(null);
@@ -57,7 +69,13 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
           razon_social: f.razonSocial || "", cantidad_inv: f.cantidadInv || null, valor_neto: f.valorNeto || null,
           direccion: f.direccion, barrio: f.barrio, ciudad: f.ciudad, productos: f.productos }))
       }));
-      const res = await adminApi.cargarRutas(pass, rutas);
+      const fechas = rutas.map((r) => r.fecha).filter(Boolean).sort();
+      const mover = (f, dias) => new Date(new Date(f).getTime() + dias * DIA).toISOString().slice(0, 10);
+      const ya = fechas.length ? (await adminApi.dataset(pass, mover(fechas[0], -15), mover(fechas[fechas.length - 1], 15))).rutas || [] : [];
+      const enviar = rutasExistentes(rutas, ya);
+      const res = await adminApi.cargarRutas(pass, enviar);
+      res.otra_fecha = [...new Set(enviar.filter((r) => !rutas.some((x) => x.planilla === r.planilla && x.fecha === r.fecha)).map((r) => r.planilla + " (" + r.fecha + ")"))];
+      res.repetidas = [...new Set(enviar.map((r) => r.planilla).filter((p, i, l) => p && l.indexOf(p) !== i))];
       setResultado(res); setGrupos(null);
       toast(`Archivo publicado: ${res.rutas_nuevas} ruta(s) nuevas, ${res.facturas_nuevas} facturas`, "success");
       cargar();
@@ -157,6 +175,8 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
             <b>✔ Archivo publicado</b>
             <span>{resultado.rutas_nuevas} ruta(s) nuevas · {resultado.rutas_actualizadas} actualizadas · {resultado.facturas_nuevas} facturas nuevas</span>
             {resultado.omitidas_cerradas.length > 0 && <span>Rutas ya terminadas (no se cambian sus valores): {resultado.omitidas_cerradas.join(", ")}{resultado.completadas_cerradas ? " · se agregaron los productos a " + resultado.completadas_cerradas + " factura(s)" : ""}</span>}
+            {resultado.otra_fecha.length > 0 && <span>📅 Ya estaban cargadas con otra fecha y se completaron ahí: {resultado.otra_fecha.join(", ")}</span>}
+            {resultado.repetidas.length > 0 && <span className="warn">⚠ Estas planillas están cargadas dos veces con fechas distintas: {resultado.repetidas.join(", ")}. Elimina abajo la que no se esté usando (0 entregas), para que no se cuenten dos veces.</span>}
             {resultado.productos_creados === undefined && <span className="warn">⚠ Las facturas quedaron SIN productos: falta ejecutar supabase/schema.sql en Supabase. Ejecútalo y vuelve a subir este archivo.</span>}
             {resultado.omitidas_cerradas.length > 0 && resultado.productos_creados !== undefined && resultado.completadas_cerradas === undefined && <span className="warn">⚠ Las rutas terminadas no recibieron los productos: ejecuta el supabase/schema.sql nuevo y vuelve a subir este archivo.</span>}
             {(resultado.productos_creados || []).length > 0 && <span>🏷️ {resultado.productos_creados.length} producto(s) agregados al catálogo: {resultado.productos_creados.map((p) => p.nombre + " (" + p.codigo + ", " + money(p.valor_unitario) + ")").join(" · ")}</span>}

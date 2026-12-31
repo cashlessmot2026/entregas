@@ -86,9 +86,26 @@ export const vendApi = {
 export const faltaSql = (e) => /could not find the function|schema cache/i.test((e && e.message) || "");
 
 /* ---------------- AUXILIAR ---------------- */
+/* La misma factura puede estar en dos rutas del auxiliar (ej. la planilla se subió dos veces con fechas distintas, una sin
+   productos): la que no tiene productos toma los datos del archivo de la que sí. No toca valores, estados ni entregas. */
+export function completarEntreRutas(rutas) {
+  if (!Array.isArray(rutas)) return rutas;
+  const tiene = (f) => Array.isArray(f.productos) && f.productos.length > 0;
+  const completas = new Map();
+  rutas.forEach((r) => (r.facturas || []).forEach((f) => { if (tiene(f)) completas.set(String(f.numero), f); }));
+  if (!completas.size) return rutas;
+  return rutas.map((r) => ({
+    ...r,
+    facturas: (r.facturas || []).map((f) => {
+      const c = !tiene(f) && completas.get(String(f.numero));
+      return c ? { ...f, productos: c.productos, direccion: f.direccion || c.direccion, barrio: f.barrio || c.barrio, ciudad: f.ciudad || c.ciudad } : f;
+    })
+  }));
+}
+
 export const auxApi = {
   login: (usuario, pin) => rpc("aux_login", { p_usuario: usuario, p_pin: pin }),
-  rutas: (usuario, pin) => rpc("aux_rutas", { p_usuario: usuario, p_pin: pin }),
+  rutas: (usuario, pin) => rpc("aux_rutas", { p_usuario: usuario, p_pin: pin }).then(completarEntreRutas),
   historial: (usuario, pin) => rpc("aux_historial", { p_usuario: usuario, p_pin: pin, p_limit: 120 }),
   rutaFotos: (usuario, pin, rutaId) => rpc("aux_ruta_fotos", { p_usuario: usuario, p_pin: pin, p_ruta_id: rutaId }),
   reenviosDisponibles: (usuario, pin) => rpc("aux_reenvios_disponibles", { p_usuario: usuario, p_pin: pin }),
