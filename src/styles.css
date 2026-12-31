@@ -558,6 +558,9 @@ button.prod-fila:active{background:#fff8e6;}
 .dev-cant .btn:not(.btn-sm){min-width:46px;font-size:20px;font-weight:800;}
 .dev-valor{display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:15px;}
 .dev-valor b{font-size:19px;}
+.dev-auto{margin-top:6px;}
+.tbl-archivo{max-height:420px;overflow:auto;}
+.tbl-archivo td,.tbl-archivo th{white-space:nowrap;}
 .barrio-inicio{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;}
 .barrio-inicio label{font-size:13px;font-weight:700;}
 .barrio-inicio .inp{flex:1 1 220px;}

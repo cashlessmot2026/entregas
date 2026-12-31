@@ -122,6 +122,19 @@ export default function AdminRutas({ pass, data, cargar, toast }) {
                 );
               })}</tbody>
             </table></div>
+            <details className="hint"><summary>📋 Ver todas las columnas de cada factura ({totalFact} facturas)</summary>
+              <div className="tbl-wrap tbl-archivo"><table className="tbl tbl-s">
+                <thead><tr>{columnas.map((c) => <th key={c.nombre}>{c.nombre}</th>)}</tr></thead>
+                <tbody>{grupos.flatMap((g) => g.facturas.flatMap((f) =>
+                  (f.productos.length ? f.productos : [{ nombre: "", cantidad: f.cantidadInv, valor: f.valorNeto }]).map((p, i) => (
+                    <tr key={f.numero + i}>
+                      <td>{f.fecha}</td><td>{g.route.placa}</td><td>{g.route.conductor}</td><td><b>{f.numero}</b></td><td>{p.nombre || "—"}</td>
+                      <td>{f.sucursal}</td><td>{f.razonSocial}</td><td>{f.direccion || "—"}</td><td>{f.barrio || "—"}</td><td>{f.ciudad || "—"}</td>
+                      <td>{p.cantidad}</td><td>{money(p.valor)}</td><td>{f.vendedor}</td><td>{g.route.planilla}</td>
+                    </tr>
+                  ))))}</tbody>
+              </table></div>
+            </details>
             {revision && revision.error && <div className="warn">⚠ {revision.error}</div>}
             {revision && !revision.error && !revision.nuevos.length && <p className="hint">✔ Los {revision.total} productos del archivo ya están en la pestaña Productos.</p>}
             {revision && !revision.error && revision.nuevos.length > 0 && (

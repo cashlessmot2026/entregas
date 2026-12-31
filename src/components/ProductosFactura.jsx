@@ -60,9 +60,6 @@ export function ProductosFactura({ f, onFaltaDato }) {
       {Math.abs(dif) <= 1
         ? <div className="prod-nota ok">✔ El total de los productos coincide con el valor de la factura</div>
         : <div className="prod-nota warn">⚠ Los productos suman {money(t.valor)} y la factura tiene {money(facturaValor(f))}</div>}
-      {f.estado === "OK" && !f.confirmada && (
-        <div className="prod-nota"><button type="button" className="btn btn-sm btn-outline" onClick={() => actions.updateFactura(f.id, { estado: "Dev Parcial" })}>↩️ Devolver productos</button></div>
-      )}
       {sel && <DevolverProducto f={f} p={sel} dev={devDe(devs, sel)} otrasDev={totalDev - num(devDe(devs, sel)?.valor)} onFaltaDato={onFaltaDato} onClose={() => setSel(null)} />}
     </div>
   );
@@ -78,8 +75,15 @@ function DevolverProducto({ f, p, dev, otrasDev, onFaltaDato, onClose }) {
   const n = num(cant);
   const invalida = n <= 0 || n > p.cantidad || !Number.isInteger(n);
   // lo que falta por devolver de la factura limita el valor (evita diferencias de $1 por redondeo)
-  const valor = invalida ? 0 : Math.min(Math.round(n === p.cantidad ? p.valor : precioUnidad(p) * n), Math.max(0, facturaValor(f) - otrasDev));
-  const mover = (d) => setCant(String(Math.min(p.cantidad, Math.max(1, (Number.isFinite(n) ? n : 0) + d))));
+  const maximo = Math.max(0, facturaValor(f) - otrasDev);
+  const calcular = (k) => Math.min(Math.round(k === p.cantidad ? p.valor : precioUnidad(p) * k), maximo);
+  // el valor sale solo (precio de la factura x cantidad); si el auxiliar lo escribe, manda lo que escribió
+  const [manual, setManual] = useState(() => (dev && num(dev.valor) !== calcular(num(dev.cantidad)) ? String(dev.valor) : null));
+  const auto = invalida ? 0 : calcular(n);
+  const valor = manual === null ? auto : Math.round(num(manual));
+  const valorMalo = manual !== null && (manual.trim() === "" || valor < 0 || valor > maximo);
+  const cambiarCant = (v) => { setCant(v); setManual(null); };
+  const mover = (d) => cambiarCant(String(Math.min(p.cantidad, Math.max(1, (Number.isFinite(n) ? n : 0) + d))));
 
   useEffect(() => {
     const esc = (e) => { if (e.key === "Escape") cerrar(); };
@@ -89,6 +93,7 @@ function DevolverProducto({ f, p, dev, otrasDev, onFaltaDato, onClose }) {
 
   const guardar = () => {
     if (invalida) { toast("La cantidad debe estar entre 1 y " + p.cantidad, "error"); return; }
+    if (valorMalo) { toast("El valor a devolver debe estar entre $0 y " + money(maximo), "error"); return; }
     if (!causal) { toast("Selecciona la causal de la devolución", "error"); return; }
     if (!f.vendedor) { onFaltaDato?.(); toast("Selecciona el vendedor (en «Datos del cliente») antes de continuar", "error"); cerrar(); return; }
     if (causal !== f.causal) actions.updateFactura(f.id, { causal });
@@ -114,12 +119,12 @@ function DevolverProducto({ f, p, dev, otrasDev, onFaltaDato, onClose }) {
           <span>Referencia: <b>{p.codigo || "sin código"}</b></span>
           <span>En la factura: <b>{p.cantidad}</b> und. · {money(precioUnidad(p))} c/u · {money(p.valor)}</span>
         </div>
-        <label className="dev-lbl" htmlFor="dev-cant">Cantidad a devolver</label>
+        <label className="dev-lbl" htmlFor="dev-cant">¿Cuántas unidades va a devolver?</label>
         <div className="dev-cant">
           <button type="button" className="btn btn-outline" onClick={() => mover(-1)} aria-label="Restar">−</button>
-          <input id="dev-cant" className="inp inp-big" type="number" inputMode="numeric" min="1" max={p.cantidad} value={cant} onChange={(e) => setCant(e.target.value)} onFocus={(e) => e.target.select()} />
+          <input id="dev-cant" className="inp inp-big" type="number" inputMode="numeric" min="1" max={p.cantidad} value={cant} onChange={(e) => cambiarCant(e.target.value)} onFocus={(e) => e.target.select()} />
           <button type="button" className="btn btn-outline" onClick={() => mover(1)} aria-label="Sumar">+</button>
-          <button type="button" className="btn btn-outline btn-sm" onClick={() => setCant(String(p.cantidad))}>Todas ({p.cantidad})</button>
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => cambiarCant(String(p.cantidad))}>Todas ({p.cantidad})</button>
         </div>
         {cant !== "" && invalida && <div className="prod-nota warn">La cantidad debe ser un número entero entre 1 y {p.cantidad}</div>}
         <label className="dev-lbl" htmlFor="dev-causal">Causal</label>
@@ -127,7 +132,11 @@ function DevolverProducto({ f, p, dev, otrasDev, onFaltaDato, onClose }) {
           <option value="">Seleccionar...</option>
           {CAUSALES.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
-        <div className="dev-valor"><span>Valor a devolver</span><b>{money(valor)}</b></div>
+        <label className="dev-lbl" htmlFor="dev-valor">Valor a devolver ($) <small className="muted">se puede cambiar</small></label>
+        <input id="dev-valor" className="inp inp-big" type="number" inputMode="numeric" min="0" max={maximo} value={manual === null ? auto : manual} onChange={(e) => setManual(e.target.value)} onFocus={(e) => e.target.select()} />
+        {valorMalo && <div className="prod-nota warn">El valor debe estar entre $0 y {money(maximo)}</div>}
+        {manual !== null && !invalida && valor !== auto && <button type="button" className="btn btn-xs btn-outline dev-auto" onClick={() => setManual(null)}>↻ Volver al valor calculado: {money(auto)}</button>}
+        <div className="dev-valor"><span>La factura queda en</span><b>{money(Math.max(0, maximo - (valorMalo ? 0 : valor)))}</b></div>
         <div className="modal-actions">
           {dev && <button type="button" className="btn btn-danger" onClick={quitar}>Quitar</button>}
           <button type="button" className="btn btn-outline" onClick={cerrar}>Cancelar</button>

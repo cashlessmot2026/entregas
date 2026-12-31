@@ -216,7 +216,6 @@ function FacturaDetalle({ f, onCollapse, onFiltrarCliente }) {
       {f.productos.length > 0 && f.estado !== "Dev Parcial" && <ProductosFactura f={f} />}
 
       {!f.productos.length && <div className="prod-fac"><div className="prod-nota warn">📦 La planilla {f.planilla || state.route.planilla || "de esta ruta"} se subió sin productos. Si tienes otra planilla, ábrela en Inicio → «Otras rutas disponibles». Para ver los productos de esta, el administrador debe subir el archivo de esta planilla con la columna «Desc. item».</div>
-        {f.estado === "OK" && !f.confirmada && <div className="prod-nota"><button type="button" className="btn btn-sm btn-outline" onClick={() => upd({ estado: "Dev Parcial" })}>↩️ Devolver productos</button></div>}
       </div>}
 
       {/* ---------- Ubicación (siempre visible) ---------- */}
