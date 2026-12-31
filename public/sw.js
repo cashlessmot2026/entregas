@@ -53,6 +53,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // la plantilla de Excel: primero la red, para no entregar una con columnas viejas
+  if (url.pathname.endsWith(".xlsx")) {
+    event.respondWith(fetch(req).catch(() => caches.match(req)));
+    return;
+  }
+
   event.respondWith(
     caches.match(req).then((cached) => {
       const network = fetch(req)
